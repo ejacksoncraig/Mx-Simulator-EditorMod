@@ -121,7 +121,7 @@ typedef struct {
 } saved_file;
 static saved_file g_saved[SAVED_MAX];
 static int g_saved_count, g_saved_choice, g_list_open;
-static int g_frames;
+static ULONGLONG g_scanned_ms; /* when the saved-gradients folder was last read */
 
 static int saved_dir(wchar_t *out, size_t cap)
 {
@@ -426,18 +426,22 @@ static double seg_dist(double x, double z, double ax, double az, double bx, doub
     return hypot(x - (ax + t * dx), z - (az + t * dz));
 }
 
-/* The gradient whose line is nearest (x, z) within reach ft, the selected one winning a tie. -1 if none. */
-static int line_at(double x, double z, double reach, gradient_copy *g)
+/* Every gradient's ends, read in one pass (the list holds at most 65536). */
+static float g_ends[65536][4];
+
+/* The gradient whose line is nearest (x, z) within reach ft, the selected one winning a tie, and how far. -1 if none.
+   It runs every frame while Shift or Ctrl is held in Placement, so the list is read once, not once per gradient. */
+static int line_at(double x, double z, double reach, double *dist)
 {
-    int count = game_gradient_count(), selected = game_selected_gradient(), pick = -1;
+    int selected, count = game_gradient_ends(g_ends, 65536, &selected), pick = -1;
     double best = reach;
     for (int i = 0; i < count; i++) {
-        if (!game_gradient_copy(i, g))
-            continue;
-        double d = seg_dist(x, z, g->ax, g->az, g->bx, g->bz);
+        const float *e = g_ends[i];
+        double d = seg_dist(x, z, e[0], e[1], e[2], e[3]);
         if (d < best || (d == best && i == selected))
             best = d, pick = i;
     }
+    *dist = best;
     return pick;
 }
 
@@ -499,9 +503,10 @@ static void group_counts(int *gradients, int *curves)
 /* The line nearest (x, z) within reach ft, a gradient's or a curve's: 1 and *kind, *index, or 0. */
 static int member_at(double x, double z, double reach, int *kind, int *index)
 {
-    static gradient_copy g;
-    int gi = line_at(x, z, reach, &g);
-    double gd = gi >= 0 && game_gradient_copy(gi, &g) ? seg_dist(x, z, g.ax, g.az, g.bx, g.bz) : 1e300, cd = 1e300;
+    double gd = 1e300, cd = 1e300;
+    int gi = line_at(x, z, reach, &gd);
+    if (gi < 0)
+        gd = 1e300;
     int ci = curvetool_curve_near(x, z, reach, &cd);
     if (gi < 0 && ci < 0)
         return 0;
@@ -637,12 +642,9 @@ static void box_end(void)
     g_box.on = 0;
     double x0 = fmin(g_box.x0, g_box.x1), x1 = fmax(g_box.x0, g_box.x1);
     double z0 = fmin(g_box.z0, g_box.z1), z1 = fmax(g_box.z0, g_box.z1);
-    int before = g_group.n;
-    static gradient_copy g;
-    for (int i = 0, n = game_gradient_count(); i < n; i++) {
-        if (!game_gradient_copy(i, &g))
-            continue;
-        double mx = (g.ax + g.bx) / 2, mz = (g.az + g.bz) / 2;
+    int before = g_group.n, selected;
+    for (int i = 0, n = game_gradient_ends(g_ends, 65536, &selected); i < n; i++) {
+        double mx = (g_ends[i][0] + g_ends[i][2]) / 2, mz = (g_ends[i][1] + g_ends[i][3]) / 2;
         if (mx >= x0 && mx <= x1 && mz >= z0 && mz <= z1)
             group_add(MEMBER_GRADIENT, i);
     }
@@ -853,9 +855,10 @@ void gradtool_frame(void)
         g_box.on = 0;
     if (gradient_mode)
         group_follow();
-    /* The folder is read again now and then, so files dropped in from elsewhere show up. */
-    if (gradient_mode && (g_frames++ % 120) == 0)
-        scan();
+    /* The folder is read again every 2 s (by the clock, not the frame count), so files dropped in from elsewhere show up. */
+    ULONGLONG now = GetTickCount64();
+    if (gradient_mode && now - g_scanned_ms >= 2000)
+        scan(), g_scanned_ms = now;
     bermpreview_frame();
 }
 
@@ -1092,16 +1095,18 @@ void gradtool_scene(scene *out, double mouse_x, double mouse_z, double ft_per_px
         int hk = 0, hi = -1;
         if (!g_move.on && held && !g_box.on && !member_at(mouse_x, mouse_z, 8 * g_ft_per_px, &hk, &hi))
             hi = -1;
+        int ends_sel, ends_n = n > 0 || hi >= 0 ? game_gradient_ends(g_ends, 65536, &ends_sel) : 0; /* one read for all */
         for (int k = -1; k < n; k++) {
             int mk = k < 0 ? hk : kind[k], mi = k < 0 ? hi : index[k];
             if (mi < 0)
                 continue;
             if (mk == MEMBER_GRADIENT) {
-                if (!game_gradient_copy(mi, &g))
+                if (mi >= ends_n)
                     continue;
-                line(out, g.ax, g.az, g.bx, g.bz, k < 0 ? faint : gold);
-                dot(out, g.ax, g.az, 0.55f, start);
-                dot(out, g.bx, g.bz, 0.55f, end);
+                const float *e = g_ends[mi];
+                line(out, e[0], e[1], e[2], e[3], k < 0 ? faint : gold);
+                dot(out, e[0], e[1], 0.55f, start);
+                dot(out, e[2], e[3], 0.55f, end);
             } else {
                 static double pts[CURVE_MAX_ANCHORS * 17][2];
                 int count = curvetool_curve_line(mi, pts, CURVE_MAX_ANCHORS * 17);

@@ -23,7 +23,7 @@
 #include <string.h>
 #include <wchar.h>
 
-#define POLL_FRAMES 30 /* how often the two files' times are looked at */
+#define POLL_MS 500 /* how often the two files' times are looked at (by the clock, so it's the same at any frame rate) */
 #define LINE_CAP 2048
 #define NAME_CAP 1024
 #define MAX_KINDS 16
@@ -49,7 +49,8 @@ static statue_mark *g_marks; /* the list as it was last frame */
 static int g_n = -1, g_cap;
 static wchar_t g_dir[MAX_PATH];
 static FILETIME g_statues_seen, g_groups_seen;
-static int g_poll, g_resync, g_no_write, g_loose;
+static ULONGLONG g_polled_ms;
+static int g_resync, g_no_write, g_loose;
 static unsigned g_made;
 
 /* ── small things ── */
@@ -613,9 +614,10 @@ void statuelinks_frame(void)
     if (!game_statues_known())
         return;
     follow_list();
-    if (++g_poll < POLL_FRAMES && !g_resync)
+    ULONGLONG now = GetTickCount64();
+    if (now - g_polled_ms < POLL_MS && !g_resync)
         return;
-    g_poll = 0;
+    g_polled_ms = now;
     wchar_t dir[MAX_PATH];
     if (!mod_track_dir(dir, MAX_PATH))
         return;

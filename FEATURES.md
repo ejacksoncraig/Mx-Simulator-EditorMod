@@ -55,6 +55,7 @@ right. Items marked * are new and haven't been tried in the game yet.
   Shift and Alt change the steps.
 - `[` `]` scale by 10%, and `{` `}` by 1%.
 - Delete Decal, and undo (Ctrl+Z, 64 steps).
+- Hide Decal: hide every decal using the picked decal's image; Show Last Hidden (that batch) / Show All Hidden bring them back, and they always come back before a save.
 - Clicking a decal shows its texture's name and size. *
 
 ## View and panel

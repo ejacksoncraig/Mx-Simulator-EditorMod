@@ -125,6 +125,9 @@ typedef struct {
 int game_gradient_count(void);                              /* -1 when the list can't be read */
 int game_selected_gradient(void);                           /* -1 for none */
 int game_gradient_copy(int index, gradient_copy *out);      /* 0 if there's no such gradient */
+/* Every gradient's ends in one read of the list, ends[i] = {ax, az, bx, bz} (at most max), for loops over all of them:
+   game_gradient_copy reads the whole list each call. The count, or -1 when the list can't be read. */
+int game_gradient_ends(float (*ends)[4], int max, int *selected);
 const char *game_gradient_delete(int index);                /* NULL on success, else why */
 const char *game_gradient_insert(int index, const gradient_copy *g); /* at index (clamped), then selected */
 const char *game_gradient_set_ends(int index, float ax, float az, float bx, float bz); /* NULL on success, else why */
@@ -280,6 +283,7 @@ void decaltool_move(double x, double z, int shift, int alt);
 void decaltool_up(void);
 int decaltool_dragging(void);
 int decaltool_key(int key, int ctrl);       /* 1 if it used the key */
+int decaltool_before_save(void);            /* the game is about to save: hidden decals go back first. 0 if one couldn't */
 void decaltool_scene(scene *out, double mouse_x, double mouse_z, double ft_per_px);
 
 /* game.c: the editor's statues (game/statues.md). Game thread only. */

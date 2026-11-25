@@ -6,10 +6,39 @@ What each version of the MX Simulator Tools editor mod added or changed, newest 
 Versions before 0.36 were rebuilt from the notes in `.claude/skills/mx-editor-mod/ingame-tools.md` and from the text in
 each packaged DLL in `dist\` (0.26.0 onward), since git has only one commit. Nothing was found for 0.22, 0.24 or 0.26.
 
+## 0.50.1 (2026-11-25)
+- Faster: the editor's frame rate no longer drops on tracks with many gradients. The mod checked that game memory was
+  safe to read hundreds or thousands of times a frame, at the cost of a system call each time. Holding Shift or Ctrl in
+  Placement mode, box-selecting, and drawing a gradient group did this once per gradient for every gradient. The
+  results of those checks are now kept until the game next runs, and those loops read the gradient list once. No tool
+  works differently.
+- The disk checks (the curves file, the saved-gradients folder, the statue link files) now run on a timer, not every
+  N frames. They stay at the same rate at 60 fps and no longer run more often at higher frame rates.
+
 ## 0.50.0 (2026-11-25)
 - Statues mode (13): **g** snaps to the selected gradient with no group too. It takes the statue you clicked (and the
   rest of its linked piece, if it is in one) through the same snap as Snap Group to Gradient, so one statue and a group
   land the same way. Ctrl+Z undoes it. With a group, g still snaps the group. Not while the mouse button is held.
+
+## 0.49.1 (2026-11-25)
+- Decals mode (15): **Hide Decal** now hides every decal that uses the picked decal's image, not only the one you
+  clicked. The button shows how many (**Hide Decal (all N like it)**). **Show Last Hidden** puts that whole batch back,
+  each decal in its old place.
+
+## 0.49.0 (2026-11-24)
+- Decals mode (15): **Hide Decal** (with a decal picked) hides just that decal, so you can see and reach what's under
+  it. The game's `/toggledecals` hides them all at once. Hidden decals show as a faint red outline. **Show Last Hidden**
+  puts back the newest one, and **Show All Hidden (N)** puts back the rest, each in its old place in the list.
+- Hidden decals always go back before anything that could save: `s`, the Save button, `p`, a mode key, or any of the
+  game's own buttons. A save never drops one from the decals file.
+- Hiding the picked decal clears the game's group (m / M), as the game's own delete of the selection does.
+
+## 0.48.1 (2026-11-24)
+- Decals mode (15): a drag on a decal's handles stops if the decals change under it (the game's Delete or d, or a
+  different decal picked). Before, the next mouse move could write the dragged decal over the wrong one. Ctrl+Z and
+  [ ] wait until the mouse is up.
+- Less work each frame: the hover check runs once, and reading the track's name checks memory once per page, not once
+  per character.
 
 ## 0.48.0 (2026-11-24)
 - Decals mode (15): with a decal picked, a press anywhere along an edge of its gold box stretches that side, not only

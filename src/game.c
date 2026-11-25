@@ -81,12 +81,40 @@ static uint32_t g_reply_type, g_reply_len;
 static void *g_reply;
 static HANDLE g_req_done;
 
+/* mx_readable's VirtualQuery costs about half a microsecond, and the tools check the same few regions hundreds of times
+   a frame (the game's globals, every gradient's points, the statue and decal lists). So on the game thread a region
+   found readable is remembered until mx_readable_forget(), which runs whenever the game gets a turn: at the entry of
+   every hook, after the game's own draw, and after every call into the game's code that can allocate or free. In
+   between, nothing on this thread can unmap what was checked. Readable answers only: a no is always asked again. */
+enum { READABLE_REMEMBERED = 32 };
+static struct {
+    uintptr_t lo, hi;
+} g_readable[READABLE_REMEMBERED];
+static int g_readable_n, g_readable_next;
+static DWORD g_game_thread; /* set at the first frame; 0 = remember nothing */
+
+void mx_readable_forget(void)
+{
+    if (GetCurrentThreadId() == g_game_thread) /* only the game thread's own calls use (and may clear) what's kept */
+        g_readable_n = g_readable_next = 0;
+}
+
 int mx_readable(const void *p, size_t n)
 {
     const unsigned char *at = (const unsigned char *)p, *end = at + n;
     if (!p || end < at)
         return 0;
+    int remember = g_game_thread && GetCurrentThreadId() == g_game_thread;
     while (at < end) {
+        if (remember) {
+            int i = 0;
+            while (i < g_readable_n && !((uintptr_t)at >= g_readable[i].lo && (uintptr_t)at < g_readable[i].hi))
+                i++;
+            if (i < g_readable_n) {
+                at = (const unsigned char *)g_readable[i].hi;
+                continue;
+            }
+        }
         MEMORY_BASIC_INFORMATION mbi;
         if (!VirtualQuery(at, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT)
             return 0;
@@ -94,6 +122,12 @@ int mx_readable(const void *p, size_t n)
         if ((mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) || prot == PAGE_EXECUTE)
             return 0;
         at = (const unsigned char *)mbi.BaseAddress + mbi.RegionSize;
+        if (remember) {
+            g_readable[g_readable_next].lo = (uintptr_t)mbi.BaseAddress, g_readable[g_readable_next].hi = (uintptr_t)at;
+            g_readable_next = (g_readable_next + 1) % READABLE_REMEMBERED;
+            if (g_readable_n < READABLE_REMEMBERED)
+                g_readable_n++;
+        }
     }
     return 1;
 }
@@ -400,8 +434,8 @@ int game_track(char *out, size_t cap)
         return 0;
     size_t n = 0;
     while (n + 1 < cap) {
-        if (!mx_readable((const void *)(name + n), 1))
-            return 0;
+        if ((n == 0 || ((name + n) & 0xfff) == 0) && !mx_readable((const void *)(name + n), 1))
+            return 0; /* checked once per 4 KB page, not per character (it runs every frame for the panels) */
         char c = *(const char *)(name + n);
         if (!c)
             break;
@@ -456,6 +490,7 @@ const char *game_write_heights(int col0, int row0, int cols, int rows, const flo
     /* 1b: an unsnapshotted user edit (gradient paint modes) goes into the undo ring on its own first. */
     if (first && *pending != 0)
         snapshot();
+    mx_readable_forget(); /* the game's code ran */
     float *heights = (float *)t.heights;
     for (int row = 0; row < rows; row++)
         memcpy(heights + (size_t)(row0 + row) * t.width + col0, src + (size_t)row * cols, (size_t)cols * 4);
@@ -470,9 +505,11 @@ const char *game_write_heights(int col0, int row0, int cols, int rows, const flo
     int c1 = col0 + cols < t.width ? col0 + cols : t.width - 1;
     int r1 = row0 + rows < t.width ? row0 + rows : t.width - 1;
     ((mark_dirty_fn)(g_base + RVA_FN_MARK_DIRTY))((void *)b, c0, r0, c1, r1);
+    mx_readable_forget();
     if (final) {
         *pending = 1;
         snapshot();
+        mx_readable_forget();
         *(const char **)(g_base + RVA_STATUS_TEXT) = STATUS_APPLIED;
         mx_log("applied an edit, last strip %dx%d at (%d, %d)", cols, rows, col0, row0);
     }
@@ -573,6 +610,7 @@ static int grow_vector(void *vector, int need)
     while (capacity < need)
         capacity *= 2;
     void *grown = ((game_realloc_fn)(g_base + RVA_GAME_REALLOC))(v->data, (size_t)capacity * (size_t)v->stride);
+    mx_readable_forget();
     if (!grown)
         return 0;
     v->data = grown, v->capacity = capacity;
@@ -887,6 +925,19 @@ int game_gradient_copy(int index, gradient_copy *out)
     return 1;
 }
 
+int game_gradient_ends(float (*ends)[4], int max, int *selected)
+{
+    gradient_info gi;
+    *selected = -1;
+    if (!read_gradients(&gi))
+        return -1;
+    int n = gi.count < max ? gi.count : max;
+    for (int i = 0; i < n; i++)
+        ends[i][0] = gi.list[i].ax, ends[i][1] = gi.list[i].az, ends[i][2] = gi.list[i].bx, ends[i][3] = gi.list[i].bz;
+    *selected = gi.selected >= 0 && gi.selected < gi.count ? gi.selected : -1;
+    return n;
+}
+
 /* Edits to the list are refused while a button is held (a drag is going on) or the track is locked, as for heights. */
 static const char *list_editable(gradient_info *gi)
 {
@@ -934,6 +985,7 @@ const char *game_gradient_delete(int index)
         game_free(removed.points.data);
     if (removed.types.data)
         game_free(removed.types.data);
+    mx_readable_forget();
     g_length_drag.active = 0;
     mx_log("deleted gradient %d (%d left)", index, gi.count - 1);
     return NULL;
@@ -1001,6 +1053,7 @@ const char *game_gradient_insert(int index, const gradient_copy *src)
         /* Full: double it, as the game does (0x14005d220). */
         int grown_cap = capacity > 0 ? capacity * 2 : 16;
         void *grown = ((game_realloc_fn)(g_base + RVA_GAME_REALLOC))((void *)arr, (size_t)grown_cap * (size_t)stride);
+        mx_readable_forget();
         if (!grown)
             return "The game couldn't make room for another gradient.";
         *(void **)(g_base + RVA_GRADIENTS) = grown;
@@ -1013,9 +1066,11 @@ const char *game_gradient_insert(int index, const gradient_copy *src)
     game_malloc_fn game_malloc = (game_malloc_fn)(g_base + RVA_GAME_MALLOC);
     float *pts = game_malloc((size_t)room * 8);
     unsigned char *types = pts ? game_malloc((size_t)room) : NULL;
+    mx_readable_forget();
     if (!types) {
         if (pts)
             ((game_free_fn)(g_base + RVA_GAME_FREE))(pts);
+        mx_readable_forget();
         return "The game couldn't make room for the gradient's points.";
     }
     for (int i = 0; i < src->points; i++) {
@@ -1178,6 +1233,7 @@ static const char *replace_now(int i, const game_decal *d)
         return NULL;
     }
     ((decal_rec_fn)(g_base + g_build->rva_decal_replace))((void *)t, d, i);
+    mx_readable_forget();
     decal_modified(t);
     return NULL;
 }
@@ -1233,6 +1289,7 @@ const char *game_decal_insert(int i, const game_decal *d)
             gi[k]++;
     ((decal_shift_fn)(g_base + g_build->rva_decal_shift))((void *)t, i, 1);
     ((decal_rec_fn)(g_base + g_build->rva_decal_insert))((void *)t, d, i);
+    mx_readable_forget();
     *(int *)(g_base + g_build->rva_selected_decal) = i;
     decal_modified(t);
     mx_log("decals: inserted at %d (%d now)", i, n + 1);
@@ -1266,10 +1323,12 @@ const char *game_decal_delete(int i)
             break;
         }
     ((decal_remove_fn)(g_base + g_build->rva_decal_remove))((void *)t, i);
+    mx_readable_forget();
     for (int k = 0; k < group->count; k++)
         if (gi[k] >= i)
             gi[k]--;
     ((decal_shift_fn)(g_base + g_build->rva_decal_shift))((void *)t, i, -1);
+    mx_readable_forget();
     int *sel = (int *)(g_base + g_build->rva_selected_decal);
     if (*sel == i)
         *sel = -1;
@@ -1380,6 +1439,7 @@ static void statue_write(uintptr_t s, float x, float z, float rot)
     *(float *)(s + S_X) = x, *(float *)(s + S_Z) = z, *(float *)(s + S_ROT) = rot;
     *(float *)(s + S_Y) = 0; /* the game's snap writes this too; the update puts ground + offset there */
     ((statue_update_fn)(g_base + g_build->rva_statue_update))((void *)s);
+    mx_readable_forget();
     uintptr_t t = 0;
     if (read_ptr(g_base + RVA_EDITOR_TERRAIN, &t) && t)
         *(int *)(t + T_FLAGS) = 7;
@@ -1573,6 +1633,7 @@ const char *game_statue_copy(int i, float x, float z, float rot, int *new_index)
     }
     int got = ((statue_add_fn)(g_base + g_build->rva_statue_add))(x, offset, z, rot, mesh[0] ? mesh : NULL,
                                                                    tex[0] ? tex : NULL, shape[0] ? shape : NULL);
+    mx_readable_forget();
     int now;
     statue_at(-1, &now);
     if (now != n + 1) {
@@ -1603,6 +1664,7 @@ const char *game_statue_drop_last(void)
         return NULL;
     }
     ((statue_free_fn)(g_base + g_build->rva_statue_free))((void *)statue_at(n - 1, &n));
+    mx_readable_forget();
     ((game_vector *)(w + g_build->statue_list))->count = n - 1;
     int sel = -1;
     if (read_i32(g_base + g_build->rva_selected_statue, &sel) && sel >= n - 1)
@@ -1640,6 +1702,7 @@ const char *game_statue_set_files(int i, const char *mesh, const char *shape)
         return NULL;
     }
     ((statue_add_fn)(g_base + g_build->rva_statue_add))(x, offset, z, rot, mesh, tex[0] ? tex : NULL, shape);
+    mx_readable_forget();
     int now;
     statue_at(-1, &now);
     if (now != n + 1) {
@@ -1655,6 +1718,7 @@ const char *game_statue_set_files(int i, const char *mesh, const char *shape)
     if (!*(uintptr_t *)fresh) {
         /* The game couldn't load the mesh: take the new one off again and leave the statue as it was. */
         ((statue_free_fn)(g_base + g_build->rva_statue_free))((void *)fresh);
+        mx_readable_forget();
         ((game_vector *)v)->count = n;
         game_statues_changed();
         return "The game couldn't load the new mesh, so the statue was left as it was.";
@@ -1664,6 +1728,7 @@ const char *game_statue_set_files(int i, const char *mesh, const char *shape)
     memcpy((void *)old, (void *)fresh, v->stride);
     memcpy((void *)fresh, tmp, v->stride);
     ((statue_free_fn)(g_base + g_build->rva_statue_free))((void *)fresh);
+    mx_readable_forget();
     ((game_vector *)v)->count = n;
     return NULL; /* the caller calls game_statues_changed once for the batch */
 }
@@ -1717,6 +1782,7 @@ void game_statues_changed(void)
     if (!game_statue_copies_known() || g_readonly)
         return;
     ((statues_changed_fn)(g_base + g_build->rva_statues_changed))();
+    mx_readable_forget();
     uintptr_t t = 0;
     if (read_ptr(g_base + RVA_EDITOR_TERRAIN, &t) && t)
         *(int *)(t + T_FLAGS) = 7;
@@ -1871,6 +1937,8 @@ void mod_on_frame(void)
         start();
     }
     if (g_enabled) {
+        g_game_thread = GetCurrentThreadId();
+        mx_readable_forget(); /* the game has run since the last hook */
         scene_frame();
         ingame_frame();
         service_request();
@@ -1889,6 +1957,8 @@ void mod_on_clear(void)
         }
         InterlockedIncrement(&g_frames);
         if (g_enabled) {
+            g_game_thread = GetCurrentThreadId();
+            mx_readable_forget();
             scene_frame();
             ingame_frame();
             service_request();

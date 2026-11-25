@@ -11,6 +11,10 @@
      Each mouse move replaces the decal with the game's own call, which re-bakes only its tiles, as the game's drags do.
    - [ and ] scale by 10% ({ and }, i.e. Shift, by 1% while the game's group is empty; with a group they stay the game's
      spread and pull). Copies are the game's own d. Delete Decal. Ctrl+Z undoes our edits, newest first.
+   - Hide Decal (0.49.0; 0.49.1: every decal using the selection's image) takes them out of the game's list and keeps it here, drawn as a faint red outline; Show
+     Last Hidden and Show All Hidden put them back, newest first, so each lands where it was. The game's
+     /toggledecals hides every decal at once; this is per decal. Before anything that saves (decaltool_before_save,
+     the same hook the ground previews use) every hidden one goes back, so a save never drops one from the file.
    The game's own Save writes the decals file. Game thread only. */
 #include "curvetool.h"
 
@@ -27,7 +31,8 @@
 #define TURN_GAP_PX 22.0    /* the turn handle sits this far past the top edge */
 #define SIDE_MIN_PX 40.0    /* a side's handle hides when that side is shorter than this on screen */
 
-enum { DT_HEADER = DECALTOOL_ROW, DT_HINT, DT_LABEL, DT_BIGGER, DT_SMALLER, DT_DELETE, DT_UNDO };
+enum { DT_HEADER = DECALTOOL_ROW, DT_HINT, DT_LABEL, DT_BIGGER, DT_SMALLER, DT_DELETE, DT_UNDO, DT_HIDE, DT_SHOW_LAST,
+       DT_SHOW_ALL };
 
 static char g_say[512];
 static void say(const char *fmt, ...)
@@ -145,7 +150,9 @@ enum { DRAG_NONE, DRAG_CORNER, DRAG_SIDE, DRAG_TURN };
 static struct {
     int kind, index, which;
     game_decal start;     /* the decal when the press began */
+    game_decal last;      /* what we last wrote at index */
     double x0, z0, angle0; /* where it began */
+    int count;            /* decals when it began: a change means the game added or removed one mid-drag */
     int moved;
 } g_drag;
 
@@ -297,15 +304,13 @@ static int handle_at(const game_decal *d, double x, double z, double ft_per_px, 
             return *which = k, DRAG_SIDE;
     }
     /* Anywhere else along an edge (0.48.0) stretches that side, unless a decal's dot is there (the game's pick/move). */
-    if (dot_at(x, z) >= 0)
-        return DRAG_NONE;
     double u, v;
     to_decal(d, x, z, &u, &v);
     for (int k = 0; k < 4; k++) {
         double across = SIDE[k][0] ? u - SIDE[k][0] * hu : v - SIDE[k][1] * hv, along = SIDE[k][0] ? v : u,
                half = SIDE[k][0] ? hv : hu;
         if (fabs(across) <= r && fabs(along) <= half)
-            return *which = k, DRAG_SIDE;
+            return dot_at(x, z) >= 0 ? DRAG_NONE : (*which = k, DRAG_SIDE);
     }
     return DRAG_NONE;
 }
@@ -348,8 +353,10 @@ int decaltool_down(double x, double z, double ft_per_px, int shift, int alt)
             say("%s", why);
             return 1; /* still ours: the game would stamp a new decal here */
         }
+        int n;
+        game_decal_list(&n);
         memset(&g_drag, 0, sizeof g_drag);
-        g_drag.kind = kind, g_drag.which = which, g_drag.index = index, g_drag.start = *d;
+        g_drag.kind = kind, g_drag.which = which, g_drag.index = index, g_drag.start = g_drag.last = *d, g_drag.count = n;
         g_drag.x0 = x, g_drag.z0 = z, g_drag.angle0 = angle_to(d, x, z);
         return 1;
     }
@@ -365,6 +372,15 @@ static void say_picked(int i)
     const char *name = game_texture_name(list[i].tex);
     say("Decal %d of %d: %s, %.2f x %.2f ft.", i + 1, n, name ? name : "(name unknown)", list[i].size * list[i].f5,
         list[i].size);
+}
+
+/* The drag's decal is still at its index: same count, still the game's selection (Delete, d or our Ctrl+Z mid-drag
+   would shift it, and the next move would write over another decal). */
+static int drag_still_ours(void)
+{
+    int n;
+    const game_decal *list = game_decal_list(&n);
+    return list && n == g_drag.count && g_drag.index < n && game_decal_selected() == g_drag.index;
 }
 
 void decaltool_move(double x, double z, int shift, int alt)
@@ -383,18 +399,24 @@ void decaltool_move(double x, double z, int shift, int alt)
             rot = floor(rot / SNAP_TURN + 0.5) * SNAP_TURN;
         set_rot(&next, rot);
     }
+    if (!drag_still_ours()) {
+        decaltool_up(); /* keeps what was done so far, with its undo step; nothing more is written */
+        say("Decals changed during the drag (added, deleted or picked), so it stopped there.");
+        return;
+    }
     int n;
     const game_decal *list = game_decal_list(&n);
-    if (!list || g_drag.index >= n)
-        return;
     if (!memcmp(&list[g_drag.index], &next, sizeof next))
         return;
     const char *why = game_decal_replace(g_drag.index, &next);
     if (why) {
+        decaltool_up();
         say("%s", why);
-        g_drag.kind = DRAG_NONE;
         return;
     }
+    list = game_decal_list(&n); /* as the game left it */
+    if (list && g_drag.index < n)
+        g_drag.last = list[g_drag.index];
     g_drag.moved = 1;
 }
 
@@ -402,13 +424,17 @@ void decaltool_up(void)
 {
     if (g_drag.kind == DRAG_NONE)
         return;
-    int n, kind = g_drag.kind;
+    int kind = g_drag.kind, ours = drag_still_ours();
     g_drag.kind = DRAG_NONE;
-    const game_decal *list = game_decal_list(&n);
-    if (!g_drag.moved || !list || g_drag.index >= n)
+    if (!g_drag.moved)
         return;
-    const game_decal *d = &list[g_drag.index];
+    /* If the list changed under the drag, the undo step finds our decal by what we last wrote, wherever it went. */
+    int n;
+    const game_decal *list = game_decal_list(&n);
+    const game_decal *d = ours ? &list[g_drag.index] : &g_drag.last;
     push_undo(OP_REPLACE, g_drag.index, &g_drag.start, d);
+    if (!ours)
+        return;
     if (kind == DRAG_TURN)
         say("Turned to %.1f degrees. Ctrl+Z undoes it.", d->rot * 180 / PI);
     else
@@ -458,10 +484,128 @@ static void delete_selected(void)
     say("Deleted decal %d. Ctrl+Z puts it back.", index + 1);
 }
 
+/* ── hidden decals ── */
+
+enum { HIDDEN_MAX = 256 };
+static struct {
+    game_decal rec;
+    int index; /* where it was: put back newest first, each lands there again */
+    int batch; /* one Hide press: Show Last Hidden puts the whole batch back */
+} g_hidden[HIDDEN_MAX];
+static int g_hidden_count, g_hidden_batch;
+static char g_hidden_track[MAX_PATH];
+
+/* Hides every decal that uses the selection's image (same colour texture), not just the one picked. They come out
+   highest index first, so putting them back newest first lands each in its own slot again. */
+static void hide_selected(void)
+{
+    int index, n;
+    const game_decal *d = selected(&index);
+    const game_decal *list = game_decal_list(&n);
+    if (!d || !list) {
+        say("Click a decal's centre dot to pick it first.");
+        return;
+    }
+    uint32_t tex = d->tex;
+    int matches = 0;
+    for (int i = 0; i < n; i++)
+        if (i == index || (tex && list[i].tex == tex))
+            matches++;
+    char track[MAX_PATH];
+    track_now(track, sizeof track);
+    if (g_hidden_count && strcmp(track, g_hidden_track))
+        g_hidden_count = 0; /* another track's; its file never lost them (they go back before any save) */
+    if (g_hidden_count + matches > HIDDEN_MAX) {
+        say("That would hide %d more, and only %d can be hidden at once; show some first.", matches, HIDDEN_MAX);
+        return;
+    }
+    snprintf(g_hidden_track, sizeof g_hidden_track, "%s", track);
+    int batch = ++g_hidden_batch, hid = 0;
+    for (int i = n - 1; i >= 0; i--) {
+        list = game_decal_list(&n);
+        if (!list || i >= n || !(i == index || (tex && list[i].tex == tex)))
+            continue;
+        game_decal rec = list[i];
+        const char *why = game_decal_delete(i);
+        if (why) {
+            say("%s", why);
+            break;
+        }
+        g_hidden[g_hidden_count].rec = rec, g_hidden[g_hidden_count].index = i, g_hidden[g_hidden_count].batch = batch;
+        g_hidden_count++, hid++;
+    }
+    seen_now();
+    if (hid)
+        say("%d decal%s with this image hidden (%d hidden). Show Last Hidden puts %s back; saving puts them all back first.",
+            hid, hid == 1 ? "" : "s", g_hidden_count, hid == 1 ? "it" : "them");
+}
+
+/* Puts back the newest `count` hidden decals. The selection stays on the decal it was on. 0 if one couldn't go back. */
+static int show_hidden(int count, int quiet)
+{
+    int index, shown = 0, ok = 1;
+    const game_decal *d = selected(&index);
+    game_decal was = d ? *d : (game_decal){0};
+    while (shown < count && g_hidden_count > 0) {
+        int n;
+        game_decal_list(&n);
+        int at = g_hidden[g_hidden_count - 1].index;
+        const char *why = game_decal_insert(at < n ? at : n, &g_hidden[g_hidden_count - 1].rec);
+        if (why) {
+            say("A hidden decal couldn't go back: %s", why);
+            ok = 0;
+            break;
+        }
+        g_hidden_count--, shown++;
+    }
+    if (shown) {
+        int i = d ? find_decal(&was, -1) : -1;
+        if (i >= 0)
+            game_decal_select(i); /* the insert selected the decal it put back */
+        else if (!d)
+            game_decal_select(-1);
+        seen_now();
+        if (ok && !quiet)
+            say("%d decal%s shown again.%s", shown, shown == 1 ? "" : "s",
+                g_hidden_count ? " Show Last Hidden for the one before." : "");
+    }
+    return ok;
+}
+
+int decaltool_before_save(void)
+{
+    if (!g_hidden_count)
+        return 1;
+    char track[MAX_PATH];
+    track_now(track, sizeof track);
+    if (strcmp(track, g_hidden_track)) {
+        g_hidden_count = 0; /* another track's: its file never lost them */
+        return 1;
+    }
+    int n = g_hidden_count;
+    if (!show_hidden(n, 1))
+        return 0;
+    mx_log("decals: %d hidden decal%s put back before the game read them", n, n == 1 ? "" : "s");
+    game_status("Hidden decals were put back, so the save keeps them.");
+    return 1;
+}
+
+static int hidden_here(void)
+{
+    if (!g_hidden_count)
+        return 0;
+    char track[MAX_PATH];
+    track_now(track, sizeof track);
+    return !strcmp(track, g_hidden_track);
+}
+
 int decaltool_key(int key, int ctrl)
 {
     if (!decaltool_active())
         return 0;
+    if (g_drag.kind != DRAG_NONE)
+        return key == 26 || key == '[' || key == ']' || key == '{' || key == '}' ||
+               (ctrl && (key == 'z' || key == 'Z')); /* ours wait for the mouse up; the game's go through (guarded) */
     if (key == 26 || (ctrl && (key == 'z' || key == 'Z'))) {
         undo();
         return 1;
@@ -531,11 +675,27 @@ int decaltool_rows(panel_row *rows, int max, int *kinds, int *args)
             snprintf(r->text, sizeof r->text, "size %.3f, f5 %.3f, %.1f deg", d->size, d->f5, d->rot * 180 / PI);
         ROW(DT_BIGGER, ROWK_BUTTON, "Bigger 10% (])");
         ROW(DT_SMALLER, ROWK_BUTTON, "Smaller 10% ([)");
+        {
+            int same = 0;
+            const game_decal *all = game_decal_list(&count);
+            for (int i = 0; all && i < count; i++)
+                same += i == index || (d->tex && all[i].tex == d->tex);
+            static char hide[48];
+            snprintf(hide, sizeof hide, same > 1 ? "Hide Decal (all %d like it)" : "Hide Decal", same);
+            ROW(DT_HIDE, ROWK_BUTTON, hide);
+        }
         ROW(DT_DELETE, ROWK_BUTTON, "Delete Decal");
     } else {
         ROW(DT_HEADER, ROWK_HEADER, "DECALS");
         if (ROW(DT_HINT, ROWK_HINT, ""))
             snprintf(r->text, sizeof r->text, "Click a decal's dot to pick it");
+    }
+    if (hidden_here()) {
+        static char all[48];
+        snprintf(all, sizeof all, "Show All Hidden (%d)", g_hidden_count);
+        ROW(DT_SHOW_LAST, ROWK_BUTTON, "Show Last Hidden");
+        if (g_hidden_count > 1)
+            ROW(DT_SHOW_ALL, ROWK_BUTTON, all);
     }
     if (undo_available()) {
         static char label[48];
@@ -568,6 +728,15 @@ void decaltool_press(int kind, int arg)
     case DT_SMALLER: replace_selected(scale_by, 1 / 1.10, "%.2f x %.2f ft."); break;
     case DT_DELETE: delete_selected(); break;
     case DT_UNDO: undo(); break;
+    case DT_HIDE: hide_selected(); break;
+    case DT_SHOW_LAST: {
+        int last = 0; /* the newest Hide press, all of it */
+        while (last < g_hidden_count && g_hidden[g_hidden_count - 1 - last].batch == g_hidden[g_hidden_count - 1].batch)
+            last++;
+        show_hidden(last, 0);
+        break;
+    }
+    case DT_SHOW_ALL: show_hidden(g_hidden_count, 0); break;
     }
 }
 
@@ -620,20 +789,24 @@ void decaltool_scene(scene *out, double mouse_x, double mouse_z, double ft_per_p
     const game_decal *list = game_decal_list(&n);
     const game_decal *d = selected(&index);
     /* What a click would pick (the mouse on a decal's dot), faint, unless the mouse is on the selection's handles. */
-    int which, hovered = g_drag.kind == DRAG_NONE ? dot_at(mouse_x, mouse_z) : -1;
-    if (hovered >= 0 && hovered != index && !(d && handle_at(d, mouse_x, mouse_z, ft_per_px, &which) != DRAG_NONE))
+    int side = 0, on_handle = d && g_drag.kind == DRAG_NONE ? handle_at(d, mouse_x, mouse_z, ft_per_px, &side) : DRAG_NONE;
+    int hovered = g_drag.kind == DRAG_NONE && on_handle == DRAG_NONE ? dot_at(mouse_x, mouse_z) : -1;
+    if (hovered >= 0 && hovered != index)
         outline(out, &list[hovered], hover);
+    if (hidden_here()) {
+        static const float hid[4] = {1.0f, 0.35f, 0.3f, 0.55f};
+        for (int k = 0; k < g_hidden_count; k++)
+            outline(out, &g_hidden[k].rec, hid);
+    }
     if (!d)
         return;
     outline(out, d, gold);
     double c[4][2], hu, hv, tx, tz;
     corners(d, c);
     /* The edge a press would stretch, drawn thick. SIDE order to corner pairs: left 3-0, right 1-2, top 0-1, bottom 2-3. */
-    int side = 0, hot = 0;
+    int hot = on_handle == DRAG_SIDE;
     if (g_drag.kind == DRAG_SIDE)
         side = g_drag.which, hot = 1;
-    else if (g_drag.kind == DRAG_NONE)
-        hot = handle_at(d, mouse_x, mouse_z, ft_per_px, &side) == DRAG_SIDE;
     if (hot) {
         static const int ends[4][2] = {{3, 0}, {1, 2}, {0, 1}, {2, 3}};
         const double *a = c[ends[side][0]], *b = c[ends[side][1]];

@@ -21,7 +21,7 @@ static int g_dirty;   /* edited here since the file was read or written */
 static wchar_t g_file[MAX_PATH];
 static FILETIME g_file_time;
 static char g_status[200] = "not started";
-static int g_frames;
+static ULONGLONG g_checked_ms; /* when the track and the curves file were last looked at */
 static double g_inner = 10, g_outer = 20; /* the app's defaults (curve-tool.js curveBake); S5 makes them sliders */
 
 enum { DRAG_NONE, DRAG_PULL, DRAG_HANDLE, DRAG_ANCHOR, DRAG_PROFILE, DRAG_GROUP /* a range of profile points as one */,
@@ -196,10 +196,12 @@ void curvetool_frame(void)
     brush_size_frame();
     live_frame();
     stamptool_frame(g_mode == CURVE_MODE_STAMP);
-    /* About once a second: the track the editor has open, then whether the app rewrote its curves file. Edits here that
-       aren't saved win, and say so. */
-    if (++g_frames % 60)
+    /* Once a second (by the clock, so a fast frame rate doesn't ask the disk more often): the track the editor has
+       open, then whether the app rewrote its curves file. Edits here that aren't saved win, and say so. */
+    ULONGLONG now = GetTickCount64();
+    if (now - g_checked_ms < 1000)
         return;
+    g_checked_ms = now;
     follow_track();
     if (!g_file[0])
         return;

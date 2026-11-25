@@ -28,7 +28,7 @@ outer radius (game/track-editor-gradients.md "Brush"). Focus 0 = soft all the wa
 |---|---|
 | `=` / `-` | zoom in / out |
 | `[` / `]` | brush strength down / up |
-| Backspace | undo (8 full heightmap copies, verified) |
+| Backspace | undo (8 full heightmap copies = 7 steps back, verified; see "The terrain undo ring" below) |
 | Del | delete (Billboards and Statues modes) |
 | TAB | back to game mode |
 | `d` | duplicate (Statues mode): a copy of the selected statue at the mouse, added at the end of the list (observed, 1684 0x1400ea690) |
@@ -70,3 +70,21 @@ into the file. For a gate row use mxsimulator.com/gate.html [Track Files Explain
 ## Gradient Placement / Edit in detail
 Rendering, panel buttons and mouse rules for the gradient modes are in
 [editor-gradients-ui.md](editor-gradients-ui.md) (verified, 2026-11-04).
+
+## The terrain undo ring (1684, read 2026-11-25; RVAs on 1684)
+- **Globals:** `ptr 0x50fd2c0[8]` = eight heightmap buffers (w*w*4 each, `w` = terrain+0x49508), **`int 0x50fd300`**
+  = next slot to write (0..7), **`int 0x50fd304`** = how many slots hold a state (1..8), `ptr 0x50fd230` = one more
+  w*w*4 buffer holding the last snapshot (read at 0xe0a3f, 0xe5927, 0xed109; not traced), **`int 0x50fd238`** =
+  pending (an edit not yet snapshotted). The ring sits among packed statics (0x50fd2a0 is the selected statue), and the
+  `& 7` / `8` are immediates in the code, so it can't be made bigger in place.
+- **Snapshot `0xe0bd0`** (no args): if pending: pending = 0, copy heights to `[0x50fd230]`, clear bit 4 of
+  terrain+0x49570, copy heights to `ring[idx]`, `idx = (idx + 1) & 7`, `count = min(count + 1, 8)`. Each slot is a whole
+  state, so 8 slots = the state now + 7 to go back to.
+- **Backspace** (key handler, 0xebea7): needs the edit lock clear (terrain+0x49574 == 0). Calls the snapshot, then if
+  count <= 1 says nothing-to-undo (0xec063). Else count -= 1, pending = 0, idx = (idx + 7) % 8, slot = (idx + 7) & 7;
+  copies `ring[slot]` to `[0x50fd230]` and to the heights, terrain+0x4953c += 1, mark dirty `0xd9f0(terrain, 0, 0, w,
+  w)` (whole map), a status line. Min/max are not touched. No redo.
+- **Made at editor start (0xee7c0 area):** eight `malloc(w*w*4)` (0x2e380) into the ring, idx = count = 0 (one qword
+  store at 0x50fd300), the 0x50fd230 buffer, pending = 1, snapshot -> count 1. **Freed** at 0xee8d0 (0xe0310 each).
+- Only those three places touch idx/count, so a mod that owns Backspace can keep its own deeper history (see
+  ingame-tools.md for the plan) without patching the game's ring.

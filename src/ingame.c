@@ -96,6 +96,7 @@ static int write_code(unsigned char *at, const unsigned char *bytes, size_t n)
     memcpy(at, bytes, n);
     VirtualProtect(at, n, old, &old);
     FlushInstructionCache(GetCurrentProcess(), at, n);
+    mx_readable_forget(); /* the protection change split the code's region */
     return 1;
 }
 
@@ -623,6 +624,7 @@ static void wheel_zoom(int delta)
 static LRESULT CALLBACK wheel_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == WM_MOUSEWHEEL && g_frame_no - g_editor_frame <= 2) {
+        mx_readable_forget(); /* the game has run since the last hook */
         wheel_zoom(GET_WHEEL_DELTA_WPARAM(wp));
         return 0;
     }
@@ -961,8 +963,10 @@ static void gradient_length_now(void)
 
 static uintptr_t draw_detour(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d)
 {
+    mx_readable_forget(); /* the game has run since the last hook */
     gradient_length_now();
     uintptr_t r = ((draw_fn)(void *)g_draw.trampoline)(a, b, c, d);
+    mx_readable_forget(); /* and its draw just did */
     InterlockedIncrement(&g_draw_calls);
     g_editor_frame = g_frame_no; /* the editor is on screen: the wheel zooms it */
     overlay_draw();
@@ -987,6 +991,7 @@ static int g_statue_press; /* the left button (with Ctrl) toggled a statue in th
 static int key_detour(int key, int down)
 {
     InterlockedIncrement(&g_key_calls);
+    mx_readable_forget(); /* the game has run since the last hook */
     if (pointers_ok()) {
         int left = *(int *)(*(uint8_t **)(g_base + RVA_PTR_KEYS) + 0x20);
         if (key == left && down && over_our_panel()) {
@@ -1055,8 +1060,9 @@ static int key_detour(int key, int down)
             int off = stamptool_before_save();
             off &= curvetool_before_save();
             off &= bermpreview_lift();
+            off &= decaltool_before_save();
             if (!off) {
-                static const char *const STILL_ON = "A preview couldn't come off the ground, so that didn't run. Let go of the mouse and try again.";
+                static const char *const STILL_ON = "A preview couldn't come off the ground, or a hidden decal couldn't go back, so that didn't run. Let go of the mouse and try again.";
                 game_status(STILL_ON);
                 mx_log("%s", STILL_ON);
                 if (key == left)
@@ -1067,8 +1073,8 @@ static int key_detour(int key, int down)
         if (curvetool_mode() == CURVE_MODE_OFF && !tool_on()) {
             const int *codes = *(int **)(g_base + RVA_PTR_KEYS);
             if (decaltool_active()) {
-                /* Decals mode: a click inside a decal picks it and its handles are ours; presses on the game's own dots
-                   and on empty ground, and every other key, still go to the game. */
+                /* Decals mode: the selection's handles and edges are ours; every other press (the game's dots pick,
+                   empty ground stamps) and every other key still go to the game. */
                 int hovered = *(int *)(g_base + RVA_HOVERED_WIDGET);
                 if (key == left && down && hovered < 0 && mouse_x() >= 21.25f * (win_h() / 64.0f)) {
                     float x, z;

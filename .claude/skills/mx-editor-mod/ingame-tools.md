@@ -155,6 +155,15 @@ and a tool is active (or a button is held on our widget).
 A tool is active when the app says so (its panel has a mode button marked on). Clicking any game mode button, or a game
 number key, turns our tool off and queues a `toolOff` event, so the game's own tools keep working normally.
 
+**Cost per frame (0.50.1).** Every read of game memory goes through `mx_readable`, and each VirtualQuery inside it
+costs about 0.5 us. `read_gradients` checks every gradient's two arrays, so loops that called `game_gradient_copy` once
+per gradient (hover with Shift/Ctrl in Placement, box select, drawing the group) cost O(gradients^2) queries a frame.
+On a track with 200 gradients that came to tens of ms. Two fixes: on the game thread `mx_readable` keeps the regions it
+found readable until `mx_readable_forget()`, and loops over all gradients use `game_gradient_ends` (one read). Any new
+hook, trampoline call, or call into the game's code that can allocate or free must call `mx_readable_forget()` after
+it (see `mod.h`). Disk polls (curves file, saved gradients folder, statue link files) run by the clock, not every N
+frames, so they don't run more often at a high frame rate.
+
 ## 4. Protocol additions (protocol.h and game_link.py, the test keeps them in step)
 | type | direction | payload |
 |---|---|---|
@@ -585,6 +594,12 @@ rows from `DECALTOOL_ROW` = 300 (checked before the stamp's 200). Everything abo
   whose box held the mouse, but that took every click inside a big decal, so it was dropped at Jackson's request. Every
   press off the selection's handles goes to the game (its pick, its move with the group, its rotate, stamping). The
   decal a click would pick (the game's dot rule, `dot_at`) is outlined faintly, and a new selection shows its name.
+- **Hide Decal** (0.49.0; 0.49.1: every decal with the selection's `tex`, deleted highest index first, one `batch` per
+  press, and Show Last Hidden puts back the whole batch): `game_decal_delete` of each, the record and index kept in the mod (256 at most, per
+  track); put back newest first with `game_decal_insert` at the old index, so the list order is as before. Drawn as
+  faint red outlines. `decaltool_before_save` (the ground previews' hook in ingame.c: `s`, Save, `p`, digits, any game
+  widget) puts them all back first and stops the key if one can't go back. The game's `/toggledecals` (string at
+  "Hide decals") is a single on/off for every decal, not per decal or per file.
 - **Handles on the selection** (gold outline, screen-px sized): corners scale about the centre (f5 kept; Shift: whole
   feet of height); side handles stretch with the opposite side fixed (Alt: about the centre; Shift: whole feet), hidden
   when that side is under 40 px. Since 0.48.0 a press anywhere along an edge (within 7 px of it) stretches that side too,

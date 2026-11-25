@@ -100,5 +100,8 @@ const wchar_t *mx_real_gl_path(void);
 /* pipe.c */
 void pipe_start(void);
 
-/* Address check helper: true if [p, p+n) is committed, readable memory. */
+/* Address check helper: true if [p, p+n) is committed, readable memory. On the game thread a yes is remembered until
+   mx_readable_forget(), which must run whenever the game's own code has run: at each hook's entry, after a trampoline
+   returns, after every call into the game that can allocate or free (game.c), and after patching code. */
 int mx_readable(const void *p, size_t n);
+void mx_readable_forget(void);
