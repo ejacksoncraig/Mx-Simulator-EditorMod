@@ -41,7 +41,7 @@ right. Items marked * are new and haven't been tried in the game yet.
 ## Statues (build 1684)
 - Statue group: Ctrl+click or Ctrl+box-select statues. The group's statues get gold rings.
 - Drag one statue in the group to move them all.
-- Snap Group to Gradient (button, or `g`). *
+- Snap Group to Gradient (button, or `g`). With no group, `g` snaps the clicked statue the same way. *
 - Duplicate Group: `d` puts the copies at the mouse, and the button puts them 10 ft to the side. *
 - Linked pieces from MX Simulator Tools: Ctrl+click one part to take the whole piece. Duplicate keeps each copy linked,
   Snap moves each piece as one, and saving keeps the links in the app. *

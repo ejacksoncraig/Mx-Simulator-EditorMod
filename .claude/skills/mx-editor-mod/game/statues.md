@@ -40,7 +40,8 @@ isn't finite (a statue exactly on A, or A == B), where the game would write NaN.
 Ctrl+click toggles a statue in a group (with an empty group the game's selection joins as well); Ctrl+drag on empty
 ground boxes statues by centre. Snap Group to Gradient runs `game_statue_snap` on each, one undo step for the lot
 (Ctrl+Z / Undo Statue Snap; a statue moved since is skipped). The group is indices, so it clears when the list's
-length changes. Not tried in the game yet.
+length changes. Not tried in the game yet. 0.50.0: g with no group snaps the game's selected statue (with its linked
+piece) through the same code, `snap_statues`.
 
 0.36.2: a plain press on a group statue (nearest centre within the pick radius) is the mod's, so the game never starts
 its own one-statue drag; the drag writes start pose + mouse offset to every member through `game_statue_set_pose`

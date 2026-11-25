@@ -7,7 +7,8 @@
    - Duplicate Group (or d with the mouse on the map) copies every group statue with the game's own add, beside the group
      or centred on the mouse; the group becomes the copies. Undo takes them back off the end of the list.
    - Snap Group to Gradient runs the game's own snap math (game_statue_snap, a copy of 1684 0xe4291) on each statue in
-     the group against the selected gradient. Undo (the panel button or Ctrl+Z) puts a move or snap back, newest first.
+     the group against the selected gradient; g does it too, and with no group g snaps the game's selected statue (and
+     its linked piece) the same way. Undo (the panel button or Ctrl+Z) puts a move or snap back, newest first.
    - A statue in one of the app's linked pieces (mx-tools-groups.json, statuelinks.c) brings its whole piece: Ctrl+click
      adds or drops all of it, a Ctrl+drag box that takes one part takes the rest, Duplicate keeps each copy linked, and
      Snap moves each piece as one rigid thing (its middle onto the gradient, every part turned and moved the same).
@@ -371,12 +372,10 @@ static const char *snap_piece(const int *idx, int n, undo_step *u)
     return NULL;
 }
 
-static void snap_group(void)
+/* Snap the statues in list[0..count) to the selected gradient, one undo step for the lot. The group (button or g) and g
+   on the game's one selected statue both come here, so a single statue snaps exactly as a group does. */
+static void snap_statues(const int *list, int count)
 {
-    if (g_group_n == 0) {
-        say("Ctrl+click statues (or Ctrl+drag a box) to make a group first.");
-        return;
-    }
     const char *why = game_statue_editable();
     if (!why && game_selected_gradient() < 0)
         why = "Pick a gradient first (in Gradient Placement or Edit).";
@@ -385,7 +384,7 @@ static void snap_group(void)
         return;
     }
     undo_step u;
-    if (!undo_alloc(&u, "Snap", g_group_n)) {
+    if (!undo_alloc(&u, "Snap", count)) {
         say("Out of memory.");
         return;
     }
@@ -394,14 +393,14 @@ static void snap_group(void)
     memset(done, 0, sizeof done);
     int failed = 0, pieces = 0;
     const char *first_why = NULL;
-    for (int k = 0; k < g_group_n; k++) {
+    for (int k = 0; k < count; k++) {
         if (done[k])
             continue;
-        int i = g_group[k], piece = statuelinks_piece(i), n = 0;
-        /* The group's statues in the same linked piece go together; any other statue snaps alone, as the game does. */
-        for (int q = k; q < g_group_n; q++)
-            if (!done[q] && (q == k || (piece >= 0 && statuelinks_piece(g_group[q]) == piece)))
-                piece_idx[n++] = g_group[q], done[q] = 1;
+        int i = list[k], piece = statuelinks_piece(i), n = 0;
+        /* Statues in the same linked piece go together; any other statue snaps alone, as the game does. */
+        for (int q = k; q < count; q++)
+            if (!done[q] && (q == k || (piece >= 0 && statuelinks_piece(list[q]) == piece)))
+                piece_idx[n++] = list[q], done[q] = 1;
         if (n > 1) {
             int before = u.n;
             const char *err = snap_piece(piece_idx, n, &u);
@@ -432,7 +431,7 @@ static void snap_group(void)
     }
     if (u.n == 0) {
         undo_free(&u);
-        say("%s", first_why ? first_why : "None of the group's statues could be snapped.");
+        say("%s", first_why ? first_why : "None of the statues could be snapped.");
         return;
     }
     undo_push(&u);
@@ -444,6 +443,33 @@ static void snap_group(void)
             first_why ? first_why : "not there any more");
     else
         say("Snapped %d statue%s to the gradient%s. Ctrl+Z undoes it.", u.n, u.n == 1 ? "" : "s", as_pieces);
+}
+
+static void snap_group(void)
+{
+    if (g_group_n == 0) {
+        say("Ctrl+click statues (or Ctrl+drag a box) to make a group first.");
+        return;
+    }
+    snap_statues(g_group, g_group_n);
+}
+
+/* g without a group: the game's selected statue, with the rest of its linked piece if it's in one (as Ctrl+click would
+   take it), through the same snap as the group. */
+static void snap_selected(void)
+{
+    static int list[MAX_GROUP];
+    int sel = game_statue_selected();
+    if (sel < 0) {
+        say("Click a statue (or Ctrl+click several) first, then g snaps it to the gradient.");
+        return;
+    }
+    int piece = statuelinks_piece(sel), n = 0;
+    if (piece >= 0)
+        n = statuelinks_members(piece, list, MAX_GROUP);
+    if (n <= 0)
+        list[0] = sel, n = 1;
+    snap_statues(list, n);
 }
 
 /* Duplicate Group: a copy of every group statue (same object, turn and height above the ground), moved by (dx, dz), added
@@ -740,9 +766,15 @@ int statuetool_key(int key, int ctrl, double mouse_x, double mouse_z)
             duplicate_group(mouse_x - cx, mouse_z - cz);
         return 1;
     }
-    /* g with a group: Snap Group to Gradient (s is the game's save, and the game's handler has no g). */
-    if ((key == 'g' || key == 'G') && !ctrl && g_group_n) {
-        snap_group();
+    /* g: Snap to Gradient for the group, or the game's selected statue without one (s is the game's save, and the
+       game's handler has no g). Not mid-drag: the drag would write its start pose back over the snap. */
+    if ((key == 'g' || key == 'G') && !ctrl) {
+        if (statuetool_dragging())
+            say("Let go of the mouse button first.");
+        else if (g_group_n)
+            snap_group();
+        else
+            snap_selected();
         return 1;
     }
     return 0;
@@ -822,11 +854,11 @@ int statuetool_rows(panel_row *rows, int max, int *kinds, int *args)
         snprintf(r->text, sizeof r->text, "Ctrl+drag: box around statues");
     if (g_group_n && ROW(ST_HINT, ROWK_HINT, ""))
         snprintf(r->text, sizeof r->text, "Drag a gold statue: move the group");
-    if (g_group_n && ROW(ST_HINT, ROWK_HINT, ""))
-        snprintf(r->text, sizeof r->text, "g: snap the group to the gradient");
+    if (ROW(ST_HINT, ROWK_HINT, ""))
+        snprintf(r->text, sizeof r->text, g_group_n ? "g: snap the group to the gradient" : "g: snap the picked statue to the gradient");
     if (g_group_n && game_statue_copies_known() && ROW(ST_HINT, ROWK_HINT, ""))
         snprintf(r->text, sizeof r->text, "d: copy the group to the mouse");
-    if (g_group_n && game_selected_gradient() < 0 && ROW(ST_HINT, ROWK_HINT, ""))
+    if ((g_group_n || game_statue_selected() >= 0) && game_selected_gradient() < 0 && ROW(ST_HINT, ROWK_HINT, ""))
         snprintf(r->text, sizeof r->text, "Pick a gradient in Placement first");
 
     /* Resizing: the group, or the game's selected statue without one. */
