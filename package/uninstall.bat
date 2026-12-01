@@ -31,7 +31,7 @@ tasklist /fi "imagename eq mx.exe" | find /i "mx.exe" >nul
 if not errorlevel 1 goto running
 
 if not exist "%GAME%\opengl32.dll" goto restore
-findstr /m "mxmod_version" "%GAME%\opengl32.dll" >nul
+findstr /m "MXMOD_PRETEND_UNARMED" "%GAME%\opengl32.dll" >nul
 if errorlevel 1 goto notours
 del "%GAME%\opengl32.dll"
 if exist "%GAME%\opengl32.dll" goto delfailed

@@ -330,6 +330,10 @@ Results:
   on a narrower bar left 0 between two pixels. Bake Side (0.40.0): Both / Left / Right. `curve_paint` skips cells with
   `side > inner` for Left and `side < -inner` for Right (0.40.1: the core between both inner lines stays, only the other side's fade goes), where side is the signed distance from `dx*oz - dz*ox` (positive =
   right of the chord, looking start to end on the map, z down the screen). Not tried in the game.
+  0.54.0 replaced that: for the chosen side (side < 0 for Left, > 0 for Right) the weight is
+  `brush_weight(gap, 0, outer - inner)`, so the line is that side's inner line and the side is only the fade; the other
+  side keeps inner/outer. Bank still pivots on the line. Cells with weight 0 are skipped. The Path-mode guide lines
+  follow (`scene_curve`), and a guide at 0 isn't drawn.
   Widgets, verified by disassembly: choice `0x14001ed10(ch, on, pos, scale, 20, 0, 0.5)`, struct {label, options,
   count @+0x10, selected @+0x14, rect @+0x18} (40 bytes); slider `0x14001f130(sl, on, pos, scale, 20, 0, 0.5)`, struct
   {label, double value, step, min, max, rect @+0x28, bar x0, x1 @+0x38} (64 bytes); readout `0x14001e830(text,
@@ -686,3 +690,43 @@ gradient's line. The game's own button is untouched. **Terrain Fit (ft)**, defau
   writes start ends + mouse offset through `game_gradient_set_ends` (game.c: `list_editable` checks, then ax, az, bx, bz
   in place); the game never saw the press, so its mouse flag stays clear. Undo finds the gradient by the ends the move
   left, not its index. Not yet checked: whether Shift+click does anything of the game's own in Placement.
+
+- **Turning the gradient group (0.51.0, gradtool.c):** the pivot is the middle of the box around every member's ends
+  (a curve: every point of its drawn line), recomputed each frame. The handle is 60 screen px above it (-z, since z
+  grows down the screen), 8 px reach. ingame.c sends a plain left press to `gradient_grab` while
+  `gradtool_turn_shown()` (Placement, a group, not placing), and `gradtool_down` tries `turn_begin` before its
+  Shift/Ctrl rules (a Ctrl press keeps its group meaning). The drag uses `g_move` (ends at the press) and turns
+  from those each move, so nothing drifts; curves turn by the change since the last move (`curvetool_curve_turn`,
+  points and both handles). The undo record holds the turn and pivot: gradients go back by their `from` ends, curves
+  (found by their first point) turn back by -turn.
+- **Delete the group's gradients (0.52.0, gradtool.c `delete_group`):** the group's gradient indices, sorted high to
+  low, each through `delete_one` (a heap copy trimmed to its profile points, then `game_gradient_delete`) under one
+  batch number. Undo Delete reinserts the newest batch from the top of the stack (lowest index first), so every slot
+  matches again. The copies are a 4096-entry stack, oldest dropped first, cleared on another track.
+- **1 degree turns (0.53.0, gradtool.c `turn_by`):** `,` / `.` (and `<` `>` or Shift for 15) in Placement with a group,
+  and two panel buttons, run a press-and-release of the turn handle in one go (`move_begin`, `turn_apply`,
+  `gradtool_up`). Back-to-back keyed turns of the same lines about the same middle merge into one undo record. The
+  pivot is cached (`g_pivot_set`) and let go by `group_changed()` (group edits, a Shift move, an undo, a delete),
+  since the box middle of turned lines isn't where it was. The ring drag snaps to 1 degree, Shift 15.
+
+## 18. The name field, panel scrolling, Show Hotkeys (mod 0.55.0, built 2026-11-28)
+
+- **Name field** (`curvetool.c`, `g_name`): one for presets, sections and saved gradients. `name_begin(what, arg,
+  index, old)` opens it with the old name selected (`fresh`). The owner's rows swap in place: its name row becomes
+  `NAME_FIELD_ROW` (label `name_field_label()`, lit) plus a hint row, Rename/Delete become `NAME_KEEP_ROW` /
+  `NAME_CANCEL_ROW`. Those three kinds are handled first in `curvetool_press` (`name_rows_press`); any other press
+  keeps the name, then goes on. `ingame.c` keeps it on a left press on the map or a slider, and lets the pan button
+  (`keys[9]`) and wheel codes through while typing; every other key goes to `curvetool_type`. After each panel build,
+  `curvetool_panel` keeps (closes) the field if no shown row is `NAME_FIELD_ROW`, so the keyboard can't stay captured
+  with nothing on screen. `edited` stops a name cut to the field's 40 characters from being saved unchanged.
+- **Panel scrolling** (`fold_panel`): the rows left after folding are collected first; when there are more than 40, a
+  window of them is shown from `g_panel_first`, with `PANEL_SCROLL_UP` / `PANEL_SCROLL_DOWN` rows (8 rows a click);
+  `curvetool_wheel` scrolls the panel 3 rows a notch when the mouse isn't on a list.
+- **Show Hotkeys** (`hotkey_lines`): text rows under VIEW for the current tool or editor mode. Keep it in step with the
+  key handlers when a key is added.
+- **Dropdown arrow (0.55.1, `dropdown_arrow` in ingame.c):** a row with `panel_row.dropdown` set is the game's button
+  plus a divider quad (x 18..18.07) and a filled triangle (centre x 19.05, 0.72 wide, y 0.30..0.70), drawn right after
+  the button in the row's own space (after `next_row` the modelview origin is the row, the button's box is x 0..20,
+  y 0..1, y up). A triangle is a quad with a corner twice, counter-clockwise. Colour = the button's text colour from
+  editor-gradients-ui.md section 9 (0.9 grey at 0.8 at rest, black when lit), because a lit box is near-white and any
+  accent colour washes out on it. Labels over 33 characters are cut with "..." so they stay left of the divider.

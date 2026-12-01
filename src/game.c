@@ -216,9 +216,12 @@ static void start(void)
     mx_log_open();
     mx_log("mxmod %s (protocol %d) loaded, real GL: %ls", MXMOD_VERSION, MXMOD_PROTOCOL_VERSION, mx_real_gl_path());
     mx_log("command line: %ls", GetCommandLineW());
+    if (mx_chain_note()[0])
+        mx_log("chained GL: %s", mx_chain_note());
     if (!tripwire_armed())
         tripwire_arm(1); /* ws2_32 wasn't loaded yet when the DLL attached */
-    /* MXMOD_PRETEND_UNARMED=1: act as if it couldn't be armed, to see the fail-closed path (it really is armed). */
+    /* MXMOD_PRETEND_UNARMED=1: act as if it couldn't be armed, to see the fail-closed path (it really is armed).
+       Keep this name: install.bat, uninstall.bat and the .ps1 scripts find this DLL by it. */
     char unarmed[8];
     DWORD un = GetEnvironmentVariableA("MXMOD_PRETEND_UNARMED", unarmed, sizeof unarmed);
     int pretend_unarmed = un > 0 && un < sizeof unarmed && strcmp(unarmed, "0") != 0;
@@ -227,6 +230,11 @@ static void start(void)
                            : tripwire_armed() ? ": the game can't send or connect to anything while this DLL is loaded" : "");
     if (!tripwire_armed() || pretend_unarmed)
         tripwire_fail_closed(); /* never runs on with the network open */
+    if (!g_editor) {
+        /* Before hashing the exe: an online session has no use for the build, so it doesn't pay for reading mx.exe. */
+        mx_log("no --editor on the command line: pass-through only (the mod never runs outside the editor)");
+        return;
+    }
     wchar_t exe[MAX_PATH];
     DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
     if (n == 0 || n >= MAX_PATH || !file_sha256(exe, g_sha)) {
@@ -241,10 +249,6 @@ static void start(void)
         build = NULL;
     int known = build != NULL;
     mx_log("exe %ls sha256 %s (%s%s)", exe, g_sha, known ? "known build: " : "UNKNOWN build", known ? build->name : "");
-    if (!g_editor) {
-        mx_log("no --editor on the command line: pass-through only (the mod never runs outside the editor)");
-        return;
-    }
     if (!known) {
         mx_log("unknown mx.exe build: pass-through only. Add its table to builds.c first.");
         HANDLE t = CreateThread(NULL, 0, say_unsupported, NULL, 0, NULL);
@@ -862,6 +866,14 @@ int game_selected_profile(int *index, profile_point *out, int max, int *n, int *
 /* Rewrites a gradient's profile in place (its ends don't move), within the room it has. NULL on success, else why. */
 const char *game_set_profile(int index, const profile_point *p, int n, int picked)
 {
+    /* The edit lock, as every other write checks it. (Not the mouse button: a range drag on the graph runs while our
+       own press is held, which the game never saw, so its button state is up then anyway.) */
+    track_info t;
+    read_track(&t);
+    if (!t.present)
+        return "No track is open in the editor.";
+    if (t.locked)
+        return "The editor has this track locked for editing.";
     gradient_info gi;
     if (!read_gradients(&gi) || index < 0 || index >= gi.count)
         return "That gradient isn't there any more.";
@@ -1825,6 +1837,10 @@ static void handle_set_gradient(void)
     read_track(&t);
     if (!t.present) {
         reply_error(t.problem);
+        return;
+    }
+    if (t.locked) {
+        reply_error("the editor has this track locked for editing");
         return;
     }
     if (t.mouse_down) {

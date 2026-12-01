@@ -166,7 +166,9 @@ typedef struct {
     double value, min, max, step; /* a slider's */
     char text[64];              /* a label's */
     int list;                   /* a scrolling list's row (PANEL_LIST_*), 0 = none: the wheel over it scrolls that list */
+    int dropdown;               /* a button that opens a list: DROPDOWN_CLOSED or _OPEN draws its arrow (ingame.c) */
 } panel_row;
+enum { DROPDOWN_NONE, DROPDOWN_CLOSED, DROPDOWN_OPEN };
 int curvetool_panel(panel_row *rows, int max); /* top to bottom */
 /* Folding: a click on a group's header hides the rows under it (to the next header), so a long page fits the panel's
    rows. Folded groups are kept in mxtools\panel-folds.txt. */
@@ -177,6 +179,23 @@ enum { PANEL_LIST_SECTIONS = 1, PANEL_LIST_CURVE_PRESETS, PANEL_LIST_BRUSH_PRESE
 #define PANEL_LIST_SHOW 8
 #define PANEL_LIST_UP 9000
 #define PANEL_LIST_DOWN 9001
+/* When the open groups need more rows than the window holds, the whole panel scrolls: these rows say how many are
+   above and below, a click scrolls by 8, and the wheel anywhere else on the panel by 3 a notch. */
+#define PANEL_SCROLL_UP 9002
+#define PANEL_SCROLL_DOWN 9003
+
+/* Typing a name (curvetool.c): Rename turns the name's own row into a field (NAME_FIELD_ROW) and its Rename and
+   Delete rows into Keep Name and Cancel, so nothing on the panel moves. Any other click keeps the name; Esc cancels. */
+enum { NAME_NONE, NAME_SECTION, NAME_PRESET, NAME_SAVED_GRADIENT };
+#define NAME_FIELD_ROW 9004  /* the field: a click keeps the old text to edit its end */
+#define NAME_KEEP_ROW 9005
+#define NAME_CANCEL_ROW 9006
+void name_begin(int what, int arg, int index, const char *current); /* the old name starts selected */
+int name_editing(int what, int arg);   /* that name's field is open */
+const char *name_field_label(void);    /* the field row's text: "Name: [old]" or "Name: typed_" */
+const char *name_field_hint(void);     /* the hint row under it */
+void curvetool_name_click_away(void);  /* a press anywhere but the field's rows: keep what's typed */
+const char *gradtool_rename_saved(int index, const char *name); /* gradtool.c: NULL on success, else why */
 void panel_list_range(int list, int count, int *first, int *last); /* the items to show: first <= i < last */
 void panel_list_show(int list, int index);                         /* scroll so that item is on screen (on opening) */
 const char *panel_list_more(int list, int up, int hidden);         /* "^ 3 more above" / "v 3 more below" */
@@ -213,6 +232,7 @@ int curvetool_curve_middle(int i, double *x, double *z);                  /* hal
 int curvetool_curve_first(int i, double *x, double *z);                   /* its first point */
 int curvetool_curve_line(int i, double (*out)[2], int max);               /* its line, for drawing; how many points */
 void curvetool_curve_shift(int i, double dx, double dz);                  /* every point and handle moved */
+void curvetool_curve_turn(int i, double cx, double cz, double angle);  /* every point and handle turned about (cx, cz) */
 void curvetool_group_move_begin(void);                                    /* a group move is one curve undo step */
 void curvetool_group_move_end(void);
 
@@ -227,6 +247,7 @@ int gradtool_placing(void);                 /* the next click on the map places 
 /* In Placement: Ctrl+press on a gradient's or curve's line puts it in the group or takes it out, Ctrl+press on empty
    ground boxes them; Shift+press on a line moves it whole, or the whole group if it's in the group. */
 int gradtool_down(double x, double z, double ft_per_px, int shift, int ctrl); /* 1 if the press is ours */
+int gradtool_turn_shown(void);              /* the group's turn handle is on the map, so a plain press may be ours */
 int gradtool_dragging(void);
 void gradtool_move(double x, double z);
 void gradtool_up(void);
@@ -322,7 +343,7 @@ int mod_track_dir(wchar_t *out, size_t cap);      /* curvetool.c: the open track
 /* statuelinks.c: the app's linked pieces (mx-tools-groups.json beside the track), as statue indices in the game's list.
    The file is read when the statues file on disk is what the game holds (the track as loaded, or just saved), and the
    statues lines in it are written again then, so pieces moved or copied in the game stay linked in the app. */
-void statuelinks_frame(void);                 /* each frame in Statues mode: follows the list, reads and writes the file */
+void statuelinks_frame(void);                 /* each frame in every editor mode: follows the list, reads and writes the file */
 int statuelinks_piece(int i);                 /* statue i's piece, -1 for none */
 int statuelinks_members(int piece, int *out, int max); /* the statues in a piece; returns how many */
 const char *statuelinks_name(int piece);

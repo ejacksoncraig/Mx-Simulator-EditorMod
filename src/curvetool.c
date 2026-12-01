@@ -878,7 +878,7 @@ enum {
     ROW_SEC_TYPED, ROW_BRUSH_SHAPE, ROW_BRUSH_ANGLE, ROW_BRUSH_OVAL, ROW_BRUSH_TRI_WIDTH, ROW_BRUSH_TRI_LEAN, ROW_BRUSH_NOTE, ROW_HEADER, ROW_SEC_CLEAR,
     ROW_DUPLICATE, ROW_RNG_CLEAR, ROW_BRUSH_OUTER, ROW_BRUSH_INNER, ROW_PRE_CHOICE, ROW_PRE_ITEM, ROW_PRE_SAVE,
     ROW_PRE_RENAME, ROW_PRE_DELETE, ROW_PRE_TYPED, ROW_PRE_KEEP, ROW_PRE_CANCEL, ROW_STAMP, ROW_TRACE_FIT, ROW_TRACE_GAME,
-    ROW_SEC_UNDO, ROW_PRE_UNDO, ROW_CURVE_UNDO, ROW_CURVE_REDO, ROW_GRID, ROW_BAKE_SIDE, ROW_EASE_PLAIN
+    ROW_SEC_UNDO, ROW_PRE_UNDO, ROW_CURVE_UNDO, ROW_CURVE_REDO, ROW_GRID, ROW_BAKE_SIDE, ROW_EASE_PLAIN, ROW_KEYS
 };
 /* The panel is built into BUILD_ROWS rows, then folded groups are taken out and the first MAX_PANEL_ROWS shown; the
    kinds and arguments are packed down with the rows, so a shown row's index finds them. */
@@ -886,42 +886,148 @@ enum { BUILD_ROWS = 160 };
 static int g_row_arg[BUILD_ROWS]; /* a list row's section, or a gradtool row's argument */
 static int g_sec_choice;  /* the section chosen in the Section row */
 static int g_sec_list_open;   /* the Section dropdown shows every saved section */
-enum { TYPING_NONE, TYPING_SECTION, TYPING_PRESET }; /* what a typed name is for */
-static int g_typing;          /* Rename Section or Rename Preset: the keyboard is ours */
-static int g_typing_kind;     /* TYPING_PRESET: which list (PRESET_*) */
 static int g_pre_choice[PRESET_KINDS], g_pre_open[PRESET_KINDS]; /* each preset list's chosen one, dropdown open */
 /* Undo Delete Section / Undo Delete Preset: the last few deleted, with where they were, put back newest first. */
 enum { DELETED_KEEP = 16 };
 static struct { section s; int at; } g_sec_deleted[DELETED_KEEP];
 static struct { preset p; int at; } g_pre_deleted[PRESET_KINDS][DELETED_KEEP];
 static int g_sec_deleted_n, g_pre_deleted_n[PRESET_KINDS];
-static char g_typed[48];
-static char g_typed_label[64];
-
-int curvetool_typing(void) { return g_typing; }
-
 static void say(const char *text);
 
-static void keep_typed(void)
+/* ── typing a name: one field for presets, profile sections and saved gradients ──
+   Rename turns the name's own row into the field, so nothing below it moves: Rename becomes Keep Name and Delete
+   becomes Cancel. The old name starts selected: the first key typed replaces it and Backspace clears it, while a
+   click on the field keeps it, to edit its end. Enter, Keep Name, or a click anywhere else (the panel or the map)
+   keeps what's typed; only Esc or Cancel throws it away. While the field is open every key but the mouse's is the
+   field's (ingame.c), so a name can hold s or d and the game never acts on them. The field closes, keeping the name,
+   once its row is off the panel (another mode, a folded group). */
+enum { NAME_LEN = 40, NAME_SHOW = 30 /* characters that fit the row after "Name: " */ };
+static struct {
+    int what, arg, index; /* NAME_*; a preset list (PRESET_*); the section, preset or saved gradient */
+    int fresh;            /* the old name is still selected */
+    int edited;           /* a key changed the text (a long old name shows cut to fit, and must stay whole) */
+    char text[NAME_LEN + 1], old[64];
+    char label[64], hint[64];
+} g_name;
+
+int curvetool_typing(void) { return g_name.what != NAME_NONE; }
+int name_editing(int what, int arg) { return g_name.what == what && g_name.arg == arg; }
+
+void name_begin(int what, int arg, int index, const char *current)
 {
-    int what = g_typing;
-    g_typing = TYPING_NONE;
-    const char *why = what == TYPING_SECTION ? library_rename(g_sec_choice, g_typed)
-                                             : preset_rename(g_typing_kind, g_pre_choice[g_typing_kind], g_typed);
+    memset(&g_name, 0, sizeof g_name);
+    g_name.what = what, g_name.arg = arg, g_name.index = index, g_name.fresh = 1;
+    snprintf(g_name.old, sizeof g_name.old, "%s", current ? current : "");
+    snprintf(g_name.text, sizeof g_name.text, "%s", g_name.old);
+    say("Type a new name. Enter keeps it, Esc cancels.");
+}
+
+static void name_cancel(void)
+{
+    if (g_name.what)
+        say("Name not changed.");
+    g_name.what = NAME_NONE;
+}
+
+static void name_keep(void)
+{
+    if (!g_name.what)
+        return;
+    int what = g_name.what, arg = g_name.arg, index = g_name.index;
+    g_name.what = NAME_NONE;
+    /* Spaces at either end are dropped, as a file name would drop them. */
+    char *t = g_name.text;
+    while (*t == ' ')
+        t++;
+    size_t n = strlen(t);
+    while (n && t[n - 1] == ' ')
+        t[--n] = 0;
+    if (!g_name.edited || !strcmp(t, g_name.old))
+        return; /* nothing changed: nothing to say */
+    const char *why = !t[0]                  ? "A name can't be empty, so it kept its old one."
+                      : what == NAME_SECTION ? library_rename(index, t)
+                      : what == NAME_PRESET  ? preset_rename(arg, index, t)
+                                             : gradtool_rename_saved(index, t);
     say(why ? why : "Renamed.");
 }
 
+void curvetool_name_click_away(void) { name_keep(); }
+
 void curvetool_type(int key)
 {
-    size_t n = strlen(g_typed);
-    if (key == 13 || key == 10)
-        keep_typed();
-    else if (key == 27)
-        g_typing = TYPING_NONE;
-    else if (key == 8 && n)
-        g_typed[n - 1] = 0;
-    else if (key >= 32 && key < 127 && n + 1 < sizeof g_typed)
-        g_typed[n] = (char)key, g_typed[n + 1] = 0;
+    int ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+    size_t n = strlen(g_name.text);
+    if (key == 13 || key == 10) {
+        name_keep();
+    } else if (key == 27) {
+        name_cancel();
+    } else if (key == 1) { /* Ctrl+A: the whole name selected again */
+        g_name.fresh = 1;
+    } else if (key == 8 || key == 127) { /* Backspace; Ctrl+Backspace comes as 127 */
+        if (g_name.fresh) {
+            g_name.text[0] = 0;
+        } else if (ctrl || key == 127) {
+            if (key == 127 && !ctrl)
+                return; /* Del with the caret at the end: nothing after it */
+            while (n && g_name.text[n - 1] == ' ')
+                n--;
+            while (n && g_name.text[n - 1] != ' ')
+                n--;
+            g_name.text[n] = 0; /* the last word */
+        } else if (n) {
+            g_name.text[n - 1] = 0;
+        }
+        g_name.fresh = 0, g_name.edited = 1;
+    } else if (key >= 32 && key < 127) {
+        if (g_name.fresh)
+            g_name.text[0] = 0, n = 0;
+        g_name.fresh = 0, g_name.edited = 1;
+        if (n < NAME_LEN)
+            g_name.text[n] = (char)key, g_name.text[n + 1] = 0;
+    }
+}
+
+/* The field's row: the name being typed, its end in view, a blinking caret; [the old name] while it's selected. */
+const char *name_field_label(void)
+{
+    size_t n = strlen(g_name.text);
+    const char *more = n > NAME_SHOW ? "..." : "", *tail = n > NAME_SHOW ? g_name.text + n - NAME_SHOW : g_name.text;
+    if (g_name.fresh)
+        snprintf(g_name.label, sizeof g_name.label, "Name: [%s%s]", more, tail);
+    else
+        snprintf(g_name.label, sizeof g_name.label, "Name: %s%s%s", more, tail, GetTickCount64() / 530 % 2 ? " " : "_");
+    return g_name.label;
+}
+
+const char *name_field_hint(void)
+{
+    snprintf(g_name.hint, sizeof g_name.hint, "%s",
+             g_name.fresh        ? "Type a new name, or click it to edit"
+             : !g_name.text[0]   ? "Type a name (Esc cancels)"
+             : strlen(g_name.text) >= NAME_LEN ? "That's as long as a name can be"
+                                 : "Enter keeps it, Esc cancels");
+    return g_name.hint;
+}
+
+/* Keep Name and Cancel, where Rename and Delete were. */
+static int name_rows_press(int kind)
+{
+    if (!g_name.what)
+        return 0;
+    if (kind == NAME_FIELD_ROW) {
+        g_name.fresh = 0; /* keep the old text and type on its end */
+        return 1;
+    }
+    if (kind == NAME_KEEP_ROW) {
+        name_keep();
+        return 1;
+    }
+    if (kind == NAME_CANCEL_ROW) {
+        name_cancel();
+        return 1;
+    }
+    name_keep(); /* a click anywhere else on the panel keeps the name, then does what it does */
+    return 0;
 }
 static const char *const SEGMENT_OPTIONS[] = {"Line", "Curve"};
 
@@ -1359,10 +1465,21 @@ static int preset_rows(int kind, panel_row *rows, int n, int max)
         g_pre_choice[kind] = g_pre_choice[kind] < count ? g_pre_choice[kind] : 0;
         const char *const *names = preset_names(kind);
         static char choice_label[PRESET_KINDS][96], item_label[PRESET_KINDS][PRESET_MAX][64];
-        snprintf(choice_label[kind], sizeof choice_label[kind], "%s  %s", names[g_pre_choice[kind]], g_pre_open[kind] ? "^" : "v");
-        if (PROW(ROW_PRE_CHOICE, ROWK_BUTTON, choice_label[kind]))
+        int naming = name_editing(NAME_PRESET, kind);
+        snprintf(choice_label[kind], sizeof choice_label[kind], "%s", names[g_pre_choice[kind]]);
+        if (naming) {
+            /* Renaming: this row is the field, and the hint under it says what the keys do. */
+            if (PROW(NAME_FIELD_ROW, ROWK_BUTTON, name_field_label()))
+                r->on = 1;
+            if (PROW(ROW_HEADER, ROWK_HINT, ""))
+                snprintf(r->text, sizeof r->text, "%s", name_field_hint());
+        } else if (PROW(ROW_PRE_CHOICE, ROWK_BUTTON, choice_label[kind])) {
             r->on = g_pre_open[kind];
-        if (g_pre_open[kind]) {
+            r->dropdown = g_pre_open[kind] ? DROPDOWN_OPEN : DROPDOWN_CLOSED;
+        }
+        if (naming) {
+            /* the hint above takes the place of the list's */
+        } else if (g_pre_open[kind]) {
             int list = kind == PRESET_CURVE ? PANEL_LIST_CURVE_PRESETS : PANEL_LIST_BRUSH_PRESETS, first, last;
             panel_list_range(list, count, &first, &last);
             if (first > 0 && PROW(PANEL_LIST_UP, ROWK_BUTTON, panel_list_more(list, 1, first)))
@@ -1387,15 +1504,13 @@ static int preset_rows(int kind, panel_row *rows, int n, int max)
     }
     PROW(ROW_PRE_SAVE, ROWK_BUTTON, "Save As New Preset");
     if (count) {
-        if (g_typing == TYPING_PRESET && g_typing_kind == kind) {
-            snprintf(g_typed_label, sizeof g_typed_label, "Name: %s_", g_typed);
-            PROW(ROW_PRE_TYPED, ROWK_BUTTON, g_typed_label);
-            PROW(ROW_PRE_KEEP, ROWK_BUTTON, "Keep Name (Enter)");
-            PROW(ROW_PRE_CANCEL, ROWK_BUTTON, "Cancel (Esc)");
+        if (name_editing(NAME_PRESET, kind)) {
+            PROW(NAME_KEEP_ROW, ROWK_BUTTON, "Keep Name (Enter)");
+            PROW(NAME_CANCEL_ROW, ROWK_BUTTON, "Cancel (Esc)");
         } else {
             PROW(ROW_PRE_RENAME, ROWK_BUTTON, "Rename Preset");
+            PROW(ROW_PRE_DELETE, ROWK_BUTTON, "Delete Preset");
         }
-        PROW(ROW_PRE_DELETE, ROWK_BUTTON, "Delete Preset");
     }
     if (g_pre_deleted_n[kind]) {
         static char undo_label[PRESET_KINDS][64];
@@ -1440,13 +1555,9 @@ static void preset_press(int kind_row, int arg)
     case ROW_PRE_RENAME:
         if (!preset_get(kind, g_pre_choice[kind]))
             break;
-        snprintf(g_typed, sizeof g_typed, "%s", preset_get(kind, g_pre_choice[kind])->name);
-        g_typing = TYPING_PRESET, g_typing_kind = kind;
         g_pre_open[kind] = 0;
-        say("Type a name: Enter keeps it, Esc cancels.");
+        name_begin(NAME_PRESET, kind, g_pre_choice[kind], preset_get(kind, g_pre_choice[kind])->name);
         break;
-    case ROW_PRE_KEEP: keep_typed(); break;
-    case ROW_PRE_CANCEL: g_typing = TYPING_NONE; break;
     case ROW_PRE_DELETE: {
         preset keep = preset_get(kind, g_pre_choice[kind]) ? *preset_get(kind, g_pre_choice[kind]) : (preset){0};
         int at = g_pre_choice[kind];
@@ -1482,7 +1593,100 @@ static void preset_press(int kind_row, int arg)
 static panel_row g_all[BUILD_ROWS];
 static int build_panel(panel_row *rows, int max);
 static int fold_panel(int n, panel_row *out, int max_out);
-int curvetool_panel(panel_row *out, int max_out) { return fold_panel(build_panel(g_all, BUILD_ROWS), out, max_out); }
+
+/* Show Hotkeys: the mod's keys and clicks for the tool or editor mode on screen now, one short line each (the panel
+   is 20 units wide). Keep these in step with the key handlers (ingame.c key_detour, curvetool_key, gradtool_key,
+   statuetool_key, decaltool_key) and FEATURES.md. */
+static int g_keys_open;
+
+static int hotkey_lines(const char **out, int max)
+{
+    int n = 0, mode = game_editor_mode();
+#define KEY(text) (n < max ? (out[n++] = (text), 0) : 0)
+    if (curvetool_typing()) {
+        KEY("Typing a name:");
+        KEY("Enter or a click elsewhere: keep it");
+        KEY("Esc: cancel");
+        KEY("Ctrl+Backspace: delete a word");
+        KEY("Ctrl+A: select the whole name");
+    } else if (g_mode == CURVE_MODE_PATH) {
+        KEY("Curve Path:");
+        KEY("Click the map: add a point");
+        KEY("Click the line: put a point on it");
+        KEY("Drag a point or handle: move it");
+        KEY("Alt+click a point: corner or smooth");
+        KEY("Ctrl+click a point: delete it");
+        KEY("Shift+drag a curve: move all of it");
+        KEY("Click the first point: close it");
+        KEY("Enter or Esc: finish the curve");
+        KEY("Del: delete the picked curve");
+        KEY("Ctrl+Z / Ctrl+Y: undo / redo");
+    } else if (g_mode == CURVE_MODE_PROFILE) {
+        KEY("Curve Profile:");
+        KEY("Drag a point on the graph: move it");
+        KEY("Shift+click two points: a range");
+        KEY("Drag the range: move those points");
+        KEY("Esc: let go of the range");
+        KEY("f: flatten the profile");
+        KEY("Ctrl+Z / Ctrl+Y: undo / redo");
+    } else if (gradtool_placing()) {
+        KEY("Placing a saved gradient:");
+        KEY("Click the map: put its A there");
+        KEY("Esc: stop placing");
+    } else if (mode == 9) {
+        KEY("Gradient Placement:");
+        KEY("Del: delete the picked gradient");
+        KEY("Shift+drag a line: move it whole");
+        KEY("Ctrl+click or Ctrl+drag: a group");
+        KEY("Shift+drag a group line: move all");
+        KEY("Drag the ring: turn the group");
+        KEY(", and . : turn 1 deg (Shift: 15)");
+        KEY("Ctrl+Z: undo a move or turn");
+    } else if (mode == 10) {
+        KEY("Gradient Edit:");
+        KEY("Del: delete the picked gradient");
+        KEY("Shift+click two points: a range");
+        KEY("Drag the range: move those points");
+        KEY("Esc: let go of the range");
+    } else if (mode == 13) {
+        KEY("Statues:");
+        KEY("Ctrl+click or Ctrl+drag: a group");
+        KEY("Drag a group statue: move them all");
+        KEY("g: snap to the picked gradient");
+        KEY("d: copy the group to the mouse");
+        KEY("Ctrl+Z: undo a group edit");
+    } else if (mode == 15) {
+        KEY("Decals:");
+        KEY("Drag a corner: scale it");
+        KEY("Drag a side: stretch it");
+        KEY("Drag the handle: turn it");
+        KEY("Shift or Alt while dragging: steps");
+        KEY("[ and ]: scale 10%, { and }: 1%");
+        KEY("Ctrl+Z: undo");
+    } else {
+        KEY("No mod keys in this mode:");
+        KEY("its tools are the panel's rows");
+    }
+    KEY("Anywhere in the editor:");
+    KEY("Mouse wheel: zoom at the mouse");
+    KEY("Click a [-] header: fold its group");
+#undef KEY
+    return n;
+}
+int curvetool_panel(panel_row *out, int max_out)
+{
+    int n = fold_panel(build_panel(g_all, BUILD_ROWS), out, max_out);
+    if (g_name.what) {
+        /* The name field is open but its row isn't on the panel (another mode, a folded group, scrolled away): keep
+           what was typed and give the keyboard back, so the game's keys never stop working unseen. */
+        int seen = 0;
+        for (int i = 0; i < n && !seen; i++)
+            seen = g_row_kind[i] == NAME_FIELD_ROW;
+        if (!seen)
+            name_keep();
+    }
+    return n;
+}
 
 static int build_panel(panel_row *rows, int max)
 {
@@ -1494,6 +1698,16 @@ static int build_panel(panel_row *rows, int max)
                                    : (r = NULL, 0))
     ROW(ROW_HEADER, ROWK_TITLE, "Jcraig's Editor Mod " MXMOD_VERSION); /* so a screenshot says which version it was */
     ROW(ROW_HEADER, ROWK_HEADER, "VIEW");
+    /* Every key the mod adds, for what's on screen now, so none of them has to be found by accident. */
+    if (ROW(ROW_KEYS, ROWK_BUTTON, g_keys_open ? "Hide Hotkeys" : "Show Hotkeys"))
+        r->on = g_keys_open;
+    if (g_keys_open) {
+        const char *lines[24];
+        int k = hotkey_lines(lines, 24);
+        for (int i = 0; i < k; i++)
+            if (ROW(ROW_HEADER, ROWK_HINT, ""))
+                snprintf(r->text, sizeof r->text, "%s", lines[i]);
+    }
     if (ROW(ROW_GRID, ROWK_CHOICE, "Ground Grid"))
         r->options = GRID_OPTIONS, r->count = 6, r->selected = g_grid;
     if (g_grid > 0 && g_grid_shown_ft > GRID_FT[g_grid] && ROW(ROW_HEADER, ROWK_HINT, ""))
@@ -1594,8 +1808,8 @@ static int build_panel(panel_row *rows, int max)
         if (ROW(ROW_BAKE_SIDE, ROWK_CHOICE, "Bake Side"))
             r->options = BAKE_SIDE_OPTIONS, r->count = 3, r->selected = g_bake_side;
         if (g_bake_side != CURVE_SIDE_BOTH && ROW(ROW_HEADER, ROWK_HINT, ""))
-            snprintf(r->text, sizeof r->text, "%s of the line, from the curve's start",
-                     g_bake_side == CURVE_SIDE_LEFT ? "Left" : "Right");
+            snprintf(r->text, sizeof r->text, "Line is the %s edge of the full height",
+                     g_bake_side == CURVE_SIDE_LEFT ? "left" : "right");
         if (ROW(ROW_EASE_PLAIN, ROWK_CHOICE, "Ease Plain Points"))
             r->options = EASE_OPTIONS, r->count = 2, r->selected = g_ease_plain;
         if (ROW(ROW_STRENGTH, ROWK_SLIDER, "Strength"))
@@ -1627,8 +1841,6 @@ static int build_panel(panel_row *rows, int max)
     /* The section library, on the profile being edited (the game's Gradient Edit, or our Curve Profile). Typing a name
        only lasts while its row is there, so the keyboard always comes back. */
     int ctx = sec_context();
-    if ((ctx == SEC_NONE || !library_count()) && g_typing == TYPING_SECTION)
-        g_typing = TYPING_NONE;
     if (ctx == SEC_NONE || !library_count())
         g_sec_list_open = 0;
     if (ctx != SEC_NONE) {
@@ -1691,10 +1903,21 @@ static int build_panel(panel_row *rows, int max)
                 g_sec_choice = g_sec_choice < library_count() ? g_sec_choice : 0;
                 const char *const *names = library_names();
                 static char choice_label[96], item_label[SECTION_MAX][64];
-                snprintf(choice_label, sizeof choice_label, "%s  %s", names[g_sec_choice], g_sec_list_open ? "^" : "v");
-                if (ROW(ROW_SEC_CHOICE, ROWK_BUTTON, choice_label))
+                snprintf(choice_label, sizeof choice_label, "%s", names[g_sec_choice]);
+                int naming = name_editing(NAME_SECTION, 0);
+                if (naming) {
+                    /* Renaming: this row is the field, and the hint under it says what the keys do. */
+                    if (ROW(NAME_FIELD_ROW, ROWK_BUTTON, name_field_label()))
+                        r->on = 1;
+                    if (ROW(ROW_HEADER, ROWK_HINT, ""))
+                        snprintf(r->text, sizeof r->text, "%s", name_field_hint());
+                } else if (ROW(ROW_SEC_CHOICE, ROWK_BUTTON, choice_label)) {
                     r->on = g_sec_list_open;
-                if (g_sec_list_open) {
+                    r->dropdown = g_sec_list_open ? DROPDOWN_OPEN : DROPDOWN_CLOSED;
+                }
+                if (naming) {
+                    /* the hint above takes the place of the list's */
+                } else if (g_sec_list_open) {
                     int sections = library_count(), first, last;
                     panel_list_range(PANEL_LIST_SECTIONS, sections, &first, &last);
                     if (first > 0 && ROW(PANEL_LIST_UP, ROWK_BUTTON, panel_list_more(PANEL_LIST_SECTIONS, 1, first)))
@@ -1719,15 +1942,13 @@ static int build_panel(panel_row *rows, int max)
                         snprintf(r->text, sizeof r->text, "Click the point to paste it at");
                 }
                 ROW(ROW_SEC_PASTE, ROWK_BUTTON, "Paste At Picked Point");
-                if (g_typing == TYPING_SECTION) {
-                    snprintf(g_typed_label, sizeof g_typed_label, "Name: %s_", g_typed);
-                    ROW(ROW_SEC_TYPED, ROWK_BUTTON, g_typed_label);
-                    ROW(ROW_SEC_KEEP, ROWK_BUTTON, "Keep Name (Enter)");
-                    ROW(ROW_SEC_CANCEL, ROWK_BUTTON, "Cancel (Esc)");
+                if (naming) {
+                    ROW(NAME_KEEP_ROW, ROWK_BUTTON, "Keep Name (Enter)");
+                    ROW(NAME_CANCEL_ROW, ROWK_BUTTON, "Cancel (Esc)");
                 } else {
                     ROW(ROW_SEC_RENAME, ROWK_BUTTON, "Rename Section");
+                    ROW(ROW_SEC_DELETE, ROWK_BUTTON, "Delete Section");
                 }
-                ROW(ROW_SEC_DELETE, ROWK_BUTTON, "Delete Section");
             } else if (ROW(ROW_SEC_NONE, ROWK_HINT, "")) {
                 snprintf(r->text, sizeof r->text, "None saved yet: see the steps above");
             }
@@ -1833,38 +2054,91 @@ static void fold_toggle(const char *key)
 /* Takes the folded groups' rows out (a header stays, marked [+]; an open one [-]), packs the kinds and arguments down
    with the rows, and hands over the first max_out. A row past them is cut off as before, but now only the groups the
    user left open count. */
+/* The whole panel scrolls when its open groups need more rows than the window holds: the first shown row, and the
+   rows that say what's above and below. */
+static int g_panel_first;
+static int g_panel_total, g_panel_room; /* rows after folding, and how many of them were shown */
+
 static int fold_panel(int n, panel_row *out, int max_out)
 {
     if (!g_folds_read)
         folds_read();
     if (max_out > MAX_PANEL_ROWS)
         max_out = MAX_PANEL_ROWS;
-    int shown = 0, folded = 0;
-    for (int i = 0; i < n && shown < max_out; i++) {
-        panel_row row = g_all[i];
-        int head = row.kind == ROWK_HEADER;
+    /* First the rows left after folding, in order. */
+    static int vis[BUILD_ROWS], vis_head[BUILD_ROWS];
+    static char vis_key[BUILD_ROWS][FOLD_KEY], vis_label[BUILD_ROWS][72];
+    int total = 0, folded = 0;
+    for (int i = 0; i < n && i < BUILD_ROWS; i++) {
+        panel_row *row = &g_all[i];
+        int head = row->kind == ROWK_HEADER;
         if (head) {
-            const char *text = row.label && row.label[0] ? row.label : row.text;
+            const char *text = row->label && row->label[0] ? row->label : row->text;
             if (!text[0]) {
                 head = 0; /* a blank header (a spacer) folds nothing */
             } else {
-                fold_key(text, g_head_key[shown]);
-                folded = fold_find(g_head_key[shown]) >= 0;
-                snprintf(g_head_label[shown], sizeof g_head_label[shown], "%s %s", folded ? "[+]" : "[-]", text);
-                row.label = g_head_label[shown];
+                fold_key(text, vis_key[total]);
+                folded = fold_find(vis_key[total]) >= 0;
+                snprintf(vis_label[total], sizeof vis_label[total], "%s %s", folded ? "[+]" : "[-]", text);
             }
-        } else if (row.kind == ROWK_TITLE) {
+        } else if (row->kind == ROWK_TITLE) {
             folded = 0;
         } else if (folded) {
             continue;
         }
-        out[shown] = row;
-        g_row_kind[shown] = g_row_kind[i], g_row_arg[shown] = g_row_arg[i]; /* shown <= i: packing down is safe */
-        g_row_head[shown] = head;
-        g_row_list[shown] = row.list;
+        vis[total] = i, vis_head[total] = head;
+        total++;
+    }
+    /* Then the part that fits. With too many, one row says how many are above (once scrolled) and one how many are
+       below, so nothing is cut off without a word; the wheel over the panel, or a click on those rows, scrolls. */
+    int first = 0, room = total;
+    if (total > max_out) {
+        int top = total - (max_out - 1); /* scrolled to the end: the "above" row and the last max_out - 1 rows */
+        first = g_panel_first < 0 ? 0 : g_panel_first > top ? top : g_panel_first;
+        room = max_out - (first > 0) - (first < top);
+    }
+    g_panel_first = first, g_panel_total = total, g_panel_room = room;
+    static int kinds[MAX_PANEL_ROWS], args[MAX_PANEL_ROWS];
+    static char more_label[2][48];
+    int shown = 0;
+    if (first > 0) {
+        snprintf(more_label[0], sizeof more_label[0], "^  %d row%s above", first, first == 1 ? "" : "s");
+        memset(&out[shown], 0, sizeof out[shown]);
+        out[shown].kind = ROWK_BUTTON, out[shown].label = more_label[0];
+        kinds[shown] = PANEL_SCROLL_UP, args[shown] = 0;
+        g_row_head[shown] = 0, g_row_list[shown] = 0;
         shown++;
     }
+    for (int v = first; v < first + room; v++) {
+        int i = vis[v];
+        out[shown] = g_all[i];
+        if (vis_head[v]) {
+            memcpy(g_head_key[shown], vis_key[v], FOLD_KEY);
+            snprintf(g_head_label[shown], sizeof g_head_label[shown], "%s", vis_label[v]);
+            out[shown].label = g_head_label[shown];
+        }
+        kinds[shown] = g_row_kind[i], args[shown] = g_row_arg[i];
+        g_row_head[shown] = vis_head[v];
+        g_row_list[shown] = out[shown].list;
+        shown++;
+    }
+    if (first + room < total) {
+        int below = total - first - room;
+        snprintf(more_label[1], sizeof more_label[1], "v  %d row%s below", below, below == 1 ? "" : "s");
+        memset(&out[shown], 0, sizeof out[shown]);
+        out[shown].kind = ROWK_BUTTON, out[shown].label = more_label[1];
+        kinds[shown] = PANEL_SCROLL_DOWN, args[shown] = 0;
+        g_row_head[shown] = 0, g_row_list[shown] = 0;
+        shown++;
+    }
+    memcpy(g_row_kind, kinds, sizeof(int) * (size_t)shown);
+    memcpy(g_row_arg, args, sizeof(int) * (size_t)shown);
     return shown;
+}
+
+static void panel_scroll(int by)
+{
+    g_panel_first += by; /* fold_panel clamps it on the next build */
 }
 
 int curvetool_header(int row) { return row >= 0 && row < MAX_PANEL_ROWS && g_row_head[row]; }
@@ -1903,10 +2177,17 @@ static void list_scroll(int list, int by)
 }
 int curvetool_wheel(int row, int notches)
 {
-    if (row < 0 || row >= MAX_PANEL_ROWS || !g_row_list[row] || !notches)
+    if (!notches)
         return 0;
-    list_scroll(g_row_list[row], -notches); /* the wheel away from you goes up the list */
-    return 1;
+    if (row >= 0 && row < MAX_PANEL_ROWS && g_row_list[row]) {
+        list_scroll(g_row_list[row], -notches); /* the wheel away from you goes up the list */
+        return 1;
+    }
+    if (g_panel_total > g_panel_room) {
+        panel_scroll(-3 * notches); /* anywhere else on a panel too tall for the window: scroll the panel */
+        return 1;
+    }
+    return 0;
 }
 
 void curvetool_slide(int row, double value)
@@ -2230,12 +2511,37 @@ void curvetool_curve_shift(int i, double dx, double dz)
     status_now();
 }
 
+static void turn_point(double *x, double *z, double cx, double cz, double c0, double s0)
+{
+    double rx = *x - cx, rz = *z - cz;
+    *x = cx + rx * c0 - rz * s0, *z = cz + rx * s0 + rz * c0;
+}
+
+/* Every point and handle turned by `angle` radians about (cx, cz), the way atan2(z, x) grows. */
+void curvetool_curve_turn(int i, double cx, double cz, double angle)
+{
+    if (i < 0 || i >= g_curves.count || angle == 0)
+        return;
+    double c0 = cos(angle), s0 = sin(angle);
+    curve *c = &g_curves.c[i];
+    for (int k = 0; k < c->anchors; k++) {
+        pen_anchor *a = &c->a[k];
+        turn_point(&a->x, &a->z, cx, cz, c0, s0);
+        turn_point(&a->ix, &a->iz, cx, cz, c0, s0);
+        turn_point(&a->ox, &a->oz, cx, cz, c0, s0);
+    }
+    g_dirty = 1;
+    status_now();
+}
+
 void curvetool_group_move_begin(void) { act_begin(); }
 void curvetool_group_move_end(void) { act_end(); }
 
 static void press_inner(int row);
 void curvetool_press(int row)
 {
+    if (row >= 0 && row < MAX_PANEL_ROWS && name_rows_press(g_row_kind[row]))
+        return; /* the name field's own rows; any other row keeps the name being typed first, then goes on */
     if (row >= 0 && row < MAX_PANEL_ROWS && (g_row_kind[row] == ROW_CURVE_UNDO || g_row_kind[row] == ROW_CURVE_REDO)) {
         curve_undo(g_row_kind[row] == ROW_CURVE_REDO);
         return;
@@ -2257,6 +2563,10 @@ static void press_inner(int row)
         list_scroll(g_row_list[row], g_row_kind[row] == PANEL_LIST_UP ? -(PANEL_LIST_SHOW / 2) : PANEL_LIST_SHOW / 2);
         return;
     }
+    if (g_row_kind[row] == PANEL_SCROLL_UP || g_row_kind[row] == PANEL_SCROLL_DOWN) {
+        panel_scroll(g_row_kind[row] == PANEL_SCROLL_UP ? -8 : 8);
+        return;
+    }
     if (g_row_kind[row] >= STATUETOOL_ROW) {
         statuetool_press(g_row_kind[row], g_row_arg[row]);
         return;
@@ -2276,6 +2586,7 @@ static void press_inner(int row)
     switch (g_row_kind[row]) {
     case ROW_BRUSH_SHAPE: g_brush_shape = (g_brush_shape + 1) % (BRUSH_TRIANGLE + 1); break;
     case ROW_GRID: g_grid = (g_grid + 1) % 6; break;
+    case ROW_KEYS: g_keys_open = !g_keys_open; break;
     case ROW_SEC_CHOICE:
         g_sec_list_open = !g_sec_list_open;
         if (g_sec_list_open)
@@ -2284,15 +2595,13 @@ static void press_inner(int row)
     case ROW_SEC_ITEM:
         g_sec_choice = g_row_arg[row];
         g_sec_list_open = 0;
-        g_typing = 0;
         break;
     case ROW_SEC_RENAME:
-        snprintf(g_typed, sizeof g_typed, "%s", library_get(g_sec_choice) ? library_get(g_sec_choice)->name : "");
-        g_typing = TYPING_SECTION;
+        if (!library_get(g_sec_choice))
+            break;
         g_sec_list_open = 0;
-        say("Type a name: Enter keeps it, Esc cancels.");
+        name_begin(NAME_SECTION, 0, g_sec_choice, library_get(g_sec_choice)->name);
         break;
-    case ROW_SEC_KEEP: keep_typed(); break;
     case ROW_SEC_UNDO:
         if (g_sec_deleted_n) {
             const char *why = library_insert(g_sec_deleted[g_sec_deleted_n - 1].at, &g_sec_deleted[g_sec_deleted_n - 1].s);
@@ -2305,14 +2614,12 @@ static void press_inner(int row)
             }
         }
         break;
-    case ROW_SEC_CANCEL: g_typing = 0; break;
     case ROW_SEC_CLEAR: g_sec_start = g_sec_end = -1; break;
     case ROW_SEC_START:
     case ROW_SEC_END:
     case ROW_SEC_SAVE:
     case ROW_SEC_PASTE:
     case ROW_SEC_DELETE:
-        g_typing = 0;
         sec_press(g_row_kind[row]);
         break;
     case ROW_RESIZE: g_stretch = !g_stretch; break;
@@ -2358,12 +2665,8 @@ static void press_inner(int row)
     case ROW_PRE_ITEM:
     case ROW_PRE_SAVE:
     case ROW_PRE_RENAME:
-    case ROW_PRE_KEEP:
-    case ROW_PRE_CANCEL:
     case ROW_PRE_DELETE:
     case ROW_PRE_UNDO:
-        if (g_row_kind[row] != ROW_PRE_RENAME && g_row_kind[row] != ROW_PRE_KEEP)
-            g_typing = g_typing == TYPING_PRESET ? TYPING_NONE : g_typing;
         preset_press(g_row_kind[row], g_row_arg[row]);
         break;
     case ROW_RNG_CLEAR: g_rng_a = g_rng_b = -1; break;
@@ -2568,10 +2871,19 @@ static void scene_curve(scene *s, const curve *c, int chosen, const curve_view *
         return;
     }
     if (g_mode == CURVE_MODE_PATH && c->anchors > 1) {
-        /* How wide it'll bake: solid to the inner lines, fading out to the outer ones (offsetLines, 32 a segment). */
+        /* How wide it'll bake: solid to the inner lines, fading out to the outer ones (offsetLines, 32 a segment).
+           With Bake Side Left or Right, that side's inner line is the curve line and its fade is (outer - inner) wide,
+           as curve_paint bakes it. A line at 0 is the curve line itself, so it isn't drawn over it. */
         int m = pen_points(c, 32, path, CURVE_MAX_ANCHORS * 49);
-        const double widths[4] = {g_inner, -g_inner, g_outer, -g_outer};
+        double right_in = g_inner, left_in = -g_inner, right_out = g_outer, left_out = -g_outer;
+        if (g_bake_side == CURVE_SIDE_LEFT)
+            left_in = 0, left_out = -(g_outer - g_inner);
+        else if (g_bake_side == CURVE_SIDE_RIGHT)
+            right_in = 0, right_out = g_outer - g_inner;
+        const double widths[4] = {right_in, left_in, right_out, left_out};
         for (int k = 0; k < 4; k++) {
+            if (widths[k] == 0)
+                continue;
             pen_offset((const double(*)[2])path, m, widths[k], side);
             add_line(s, (const double(*)[2])side, m, k < 2 ? C_INNER : C_OUTER);
         }

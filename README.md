@@ -14,7 +14,7 @@ and offers to close the game. So don't join online races with it installed: run 
 
 Both mods want to be `opengl32.dll`, so they chain:
 
-1. `install.ps1` finds a foreign `opengl32.dll` in the game folder (ours is recognised by its `mxmod_version` export)
+1. `install.ps1` finds a foreign `opengl32.dll` in the game folder (ours is recognised by the `MXMOD_PRETEND_UNARMED` name inside it, which no other DLL has)
    and renames it to `opengl32_mxs.dll`.
 2. The game loads ours. `src/proxy.c` loads `opengl32_mxs.dll` if it's beside us, else the system opengl32, and
    forwards every GL export to it. We only hook `wglSwapBuffers` and `glClear` on the way through.

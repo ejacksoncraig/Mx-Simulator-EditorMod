@@ -1,4 +1,4 @@
-# Jcraig's Editor Mod: features (0.47.0)
+# Jcraig's Editor Mod: features (0.55.0)
 
 Tools added to MX Simulator's track editor (`mx.exe --editor`). Offline only. The tools are in the panel at the top
 right. Items marked * are new and haven't been tried in the game yet.
@@ -11,7 +11,8 @@ right. Items marked * are new and haven't been tried in the game yet.
 - Curve Profile graph: edit points, Segment Type, Flatten, Set From Terrain (Sharp keeps jump lips and edges sharp,
   with Terrain Fit), and Slope and Height readouts.
 - Live Preview, and Apply To Ground (one undo step).
-- Bake Side: Both, Left or Right, for one-sided banked turns. *
+- Bake Side: Both, Left or Right. With Left, the curve line is the left edge of the full height: the left side only
+  fades (Outer - Inner wide), the right side bakes as usual. Right is the mirror image. *
 - Ease Plain Points: smooths the notch where a straight meets a bend. On by default. *
 - Curve presets: save, rename, delete, pick from a list.
 - Undo and redo for curve edits: Ctrl+Z and Ctrl+Y, 64 steps. *
@@ -19,10 +20,11 @@ right. Items marked * are new and haven't been tried in the game yet.
 
 ## The game's gradients
 - Gradient Length: Locked, Extend or Stretch.
-- Delete Gradient (or Del), and Undo Delete for the last 16.
-- Export Gradient, then Saved Gradients: Place On Map, Put Back Where It Was, Open Gradients Folder.
+- Delete Gradient (or Del), and Undo Delete (up to 4096 gradients; a whole group delete comes back in one press).
+- Export Gradient, then Saved Gradients: Place On Map, Put Back Where It Was, Rename Saved Gradient (renames the file) *,
+  Open Gradients Folder.
 - Shift+drag a gradient's line to move the whole gradient. *
-- Gradient group: Ctrl+click or Ctrl+box-select gradients and curves, then Shift+drag to move them together. *
+- Gradient group: Ctrl+click or Ctrl+box-select gradients and curves, then Shift+drag to move them together, or turn them: drag the ring above the group, or , and . for 1 degree (Shift: 15), or delete all its gradients at once (one Undo Delete brings them back). *
 - Radial Sweep: 30° to 360°, either side, clockwise or counter-clockwise.
 - Berm Preview: shows what Radial Add would do before you do it.
 - Move several profile points at once: Shift+click the start and end, then drag. Works on the game's graph and the
@@ -62,6 +64,13 @@ right. Items marked * are new and haven't been tried in the game yet.
 - The mouse wheel zooms, keeping the ground under the cursor in place.
 - Ground Grid: lines every 5, 10, 25, 50 or 100 ft. *
 - Click a panel group's header to fold it. Long lists scroll. *
+- When the open groups don't fit the window, the whole panel scrolls (the wheel over it, or the "rows above" / "rows
+  below" rows), so no row is ever cut off. *
+- Dropdowns (presets, sections, saved gradients) have a drawn arrow at the right end: down closed, up open. *
+- Show Hotkeys (under VIEW): every key and click the mod adds, for the tool or editor mode on screen. *
+- Renaming a preset, a section or a saved gradient happens in the name's own row: the old name starts selected (type to
+  replace it, or click it to edit its end), Enter or a click anywhere else keeps it, Esc cancels, Ctrl+Backspace deletes
+  a word. Nothing else on the panel moves while you type. *
 - The tool settings and folded groups are remembered between sessions. *
 
 ## Safety

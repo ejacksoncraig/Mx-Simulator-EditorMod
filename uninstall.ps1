@@ -5,7 +5,7 @@ if (Get-Process mx -ErrorAction SilentlyContinue) { throw "Close MX Simulator fi
 
 $target = Join-Path $Game "opengl32.dll"
 $chained = Join-Path $Game "opengl32_mxs.dll"
-if ((Test-Path $target) -and ([IO.File]::ReadAllText($target, [Text.Encoding]::ASCII) -match "mxmod_version")) {
+if ((Test-Path $target) -and ([IO.File]::ReadAllText($target, [Text.Encoding]::ASCII) -match "MXMOD_PRETEND_UNARMED")) {
     Remove-Item $target
     Write-Host "Removed the editor mod."
 } elseif (Test-Path $target) {

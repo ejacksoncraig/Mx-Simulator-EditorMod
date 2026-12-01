@@ -13,6 +13,7 @@
 #include "json.h"
 
 #include <math.h>
+#include <stddef.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,7 +26,8 @@
 
 enum {
     GT_HEADER = GRADTOOL_ROW, GT_HINT, GT_LENGTH, GT_DELETE, GT_UNDO_DELETE, GT_EXPORT, GT_SAVED, GT_SAVED_ITEM, GT_PLACE,
-    GT_CANCEL_PLACE, GT_PUT_BACK, GT_FOLDER, GT_SWEEP, GT_SWEEP_SIDE, GT_BERM_PREVIEW, GT_UNDO_MOVE, GT_CLEAR_GROUP
+    GT_CANCEL_PLACE, GT_PUT_BACK, GT_FOLDER, GT_SWEEP, GT_SWEEP_SIDE, GT_BERM_PREVIEW, GT_UNDO_MOVE, GT_CLEAR_GROUP, GT_DELETE_GROUP, GT_TURN_LEFT, GT_TURN_RIGHT,
+    GT_RENAME
 };
 
 static char g_say[192];
@@ -46,17 +48,71 @@ int curvetool_gradient_length(void) { return g_gradient_length; }
 
 /* ── Delete and Undo Delete ──
    After a delete the next gradient is selected (the game needs one selected to pick at all, game.c), so Del twice
-   deletes two. Undo Delete therefore keeps the last UNDO_MAX deletions on this track, newest last. */
-enum { UNDO_MAX = 16 };
-static gradient_copy g_deleted[UNDO_MAX];
-static int g_deleted_at[UNDO_MAX];
-static int g_undo_count;
+   deletes two. Each delete keeps a copy (only as many profile points as it has) under a batch number: one Del is one
+   batch, Delete Gradients in Group (0.52.0) is one batch for the lot, and Undo Delete brings back a whole batch, newest
+   first. A group's gradients go highest index first, so putting them back newest first lands each in its old slot.
+   At most DELETED_MAX copies; past that the oldest go. Another track's copies are dropped. */
+enum { UNDO_MAX = 16, DELETED_MAX = 4096 };
+static struct {
+    gradient_copy *g;
+    int at, batch;
+} g_deleted[DELETED_MAX];
+static int g_undo_count, g_delete_batch; /* copies kept; the last batch number given out */
 static char g_deleted_track[MAX_PATH];
 
 static int same_track(const char *track)
 {
     char now[MAX_PATH];
     return game_track(now, sizeof now) && !strcmp(now, track);
+}
+
+/* How many Undo Delete presses the copies make. */
+static int delete_batches(void)
+{
+    int n = 0;
+    for (int k = 0; k < g_undo_count; k++)
+        n += k == 0 || g_deleted[k].batch != g_deleted[k - 1].batch;
+    return n;
+}
+
+/* A new batch, on this track: another track's copies are let go first. */
+static int delete_begin(void)
+{
+    char track[MAX_PATH];
+    if (!game_track(track, sizeof track))
+        track[0] = 0;
+    if (strcmp(track, g_deleted_track)) {
+        while (g_undo_count)
+            free(g_deleted[--g_undo_count].g); /* another track's deletions can't come back here */
+        snprintf(g_deleted_track, sizeof g_deleted_track, "%s", track);
+    }
+    return ++g_delete_batch;
+}
+
+/* Deletes gradient `index`, keeping its copy under `batch`. NULL, or why not. */
+static const char *delete_one(int index, int batch)
+{
+    static gradient_copy copy;
+    if (!game_gradient_copy(index, &copy))
+        return "That gradient couldn't be read.";
+    size_t size = offsetof(gradient_copy, p) + (size_t)(copy.points > 0 ? copy.points : 1) * sizeof copy.p[0];
+    gradient_copy *keep = malloc(size);
+    if (!keep)
+        return "There was no memory to keep it for Undo Delete, so it wasn't deleted.";
+    memcpy(keep, &copy, size);
+    const char *why = game_gradient_delete(index);
+    if (why) {
+        free(keep);
+        return why;
+    }
+    if (g_undo_count == DELETED_MAX) {
+        free(g_deleted[0].g);
+        memmove(&g_deleted[0], &g_deleted[1], (DELETED_MAX - 1) * sizeof g_deleted[0]);
+        g_undo_count--;
+    }
+    g_deleted[g_undo_count].g = keep, g_deleted[g_undo_count].at = index, g_deleted[g_undo_count].batch = batch;
+    g_undo_count++;
+    return NULL;
 }
 
 static void delete_selected(void)
@@ -66,28 +122,11 @@ static void delete_selected(void)
         say("Pick a gradient first: click its line in Gradient Placement.");
         return;
     }
-    static gradient_copy copy;
-    if (!game_gradient_copy(index, &copy)) {
-        say("That gradient couldn't be read.");
-        return;
-    }
-    const char *why = game_gradient_delete(index);
+    const char *why = delete_one(index, delete_begin());
     if (why) {
         say("%s", why);
         return;
     }
-    char track[MAX_PATH];
-    if (!game_track(track, sizeof track))
-        track[0] = 0;
-    if (strcmp(track, g_deleted_track))
-        g_undo_count = 0; /* another track's deletions can't come back here */
-    snprintf(g_deleted_track, sizeof g_deleted_track, "%s", track);
-    if (g_undo_count == UNDO_MAX) {
-        memmove(&g_deleted[0], &g_deleted[1], (UNDO_MAX - 1) * sizeof g_deleted[0]);
-        memmove(&g_deleted_at[0], &g_deleted_at[1], (UNDO_MAX - 1) * sizeof g_deleted_at[0]);
-        g_undo_count--;
-    }
-    g_deleted[g_undo_count] = copy, g_deleted_at[g_undo_count] = index, g_undo_count++;
     curvetool_gradients_changed();
     int now = game_selected_gradient();
     if (now >= 0)
@@ -101,15 +140,26 @@ static void undo_delete(void)
 {
     if (!g_undo_count || !same_track(g_deleted_track))
         return;
-    int k = g_undo_count - 1;
-    const char *why = game_gradient_insert(g_deleted_at[k], &g_deleted[k]);
-    if (why) {
-        say("%s", why);
-        return;
+    int batch = g_deleted[g_undo_count - 1].batch, back = 0, first = -1;
+    while (g_undo_count && g_deleted[g_undo_count - 1].batch == batch) {
+        int k = g_undo_count - 1;
+        const char *why = game_gradient_insert(g_deleted[k].at, g_deleted[k].g);
+        if (why) {
+            say("%s%s", back ? "Some came back, then: " : "", why);
+            break;
+        }
+        first = g_deleted[k].at;
+        free(g_deleted[k].g);
+        g_undo_count--, back++;
     }
-    g_undo_count--;
+    if (!back)
+        return;
     curvetool_gradients_changed();
-    say("Gradient %d is back.%s", g_deleted_at[k] + 1, g_undo_count ? " Undo Delete again for the one before." : "");
+    const char *again = g_undo_count ? " Undo Delete again for the one before." : "";
+    if (back == 1)
+        say("Gradient %d is back.%s", first + 1, again);
+    else
+        say("%d gradients are back.%s", back, again);
 }
 
 /* ── saved gradient files ── */
@@ -174,6 +224,36 @@ static void scan(void)
     for (int i = 0; i < g_saved_count; i++)
         if (!wcscmp(g_saved[i].path, chosen))
             g_saved_choice = i;
+}
+
+/* Rename Saved Gradient: the file being renamed, by path (the list is read again every 2 s and can reorder). */
+static wchar_t g_renaming[MAX_PATH];
+
+const char *gradtool_rename_saved(int index, const char *name)
+{
+    (void)index;
+    for (const char *c = name; *c; c++)
+        if (strchr("\\/:*?\"<>|", *c) || (unsigned char)*c < 32)
+            return "A file name can't hold \\ / : * ? \" < > |, so the name stayed.";
+    if (name[strlen(name) - 1] == '.')
+        return "A file name can't end in a dot, so the name stayed.";
+    wchar_t wide[MAX_PATH], dir[MAX_PATH], to[MAX_PATH];
+    if (!MultiByteToWideChar(CP_ACP, 0, name, -1, wide, MAX_PATH) || !saved_dir(dir, MAX_PATH) ||
+        swprintf(to, MAX_PATH, L"%ls\\%ls.json", dir, wide) <= 0)
+        return "That name is too long for a file.";
+    if (!g_renaming[0] || GetFileAttributesW(g_renaming) == INVALID_FILE_ATTRIBUTES)
+        return "That saved gradient isn't in the folder any more.";
+    if (_wcsicmp(to, g_renaming) != 0 && GetFileAttributesW(to) != INVALID_FILE_ATTRIBUTES)
+        return "Another saved gradient has that name.";
+    if (!MoveFileExW(g_renaming, to, 0))
+        return "Windows couldn't rename the file (is it open somewhere?).";
+    mx_log("gradients: renamed %ls to %ls", g_renaming, to);
+    g_renaming[0] = 0;
+    scan();
+    for (int i = 0; i < g_saved_count; i++)
+        if (!_wcsicmp(g_saved[i].path, to))
+            g_saved_choice = i;
+    return NULL;
 }
 
 static int write_file(const wchar_t *path, const char *text, size_t n)
@@ -386,7 +466,13 @@ void gradtool_place(double x, double z)
    selected gradient joins too), Ctrl+press on empty ground draws a box and everything whose middle is inside joins.
    Shift+press on a line in the group moves the whole group. Gradients and curves are indices, so the gradients leave
    the group when the game's list changes length (a gradient added or deleted) and the curves when ours are renumbered.
-   Ctrl+Z in Placement puts the last 16 moves back, newest first, each one whole, for whatever is still where it left. */
+   Ctrl+Z in Placement puts the last 16 moves back, newest first, each one whole, for whatever is still where it left.
+   Turning (0.51.0): with a group, a round handle sits above the group's middle (the middle of the box around every
+   end); a press on it (no Ctrl) and a drag turns the whole group about that middle in whole degrees, Shift snapping
+   to 15. Gradients get both ends turned, curves every point and handle. It's one undo step like a move.
+   0.53.0: , and . (or the panel's Turn buttons) turn the group 1 degree (Shift: 15), back-to-back presses being one
+   undo step. The middle is kept while the group stays the same, so many small turns don't walk the group sideways
+   (the box around the ends changes as they turn). */
 enum { MEMBER_GRADIENT, MEMBER_CURVE };
 enum { GROUP_MAX = 512 };
 static struct {
@@ -398,15 +484,22 @@ static struct {
     int on, n, kind[GROUP_MAX], index[GROUP_MAX];
     float ends[GROUP_MAX][4]; /* a gradient's A and B at the press; a curve's first point (x, z) */
     double px, pz, cdx, cdz;  /* the press, and how far the curves have been shifted so far */
+    int turning;               /* the group's turn handle was pressed: the drag turns, not moves */
+    double cx, cz, a0, turned; /* the turn's middle, the press's angle from it, how far the curves have turned */
 } g_move;
 static struct {
     int on;
     double x0, z0, x1, z1;
 } g_box;
+static int g_pivot_set; /* the group's turn middle, kept while the group stays the same (group_changed() lets go) */
+static double g_pivot_x, g_pivot_z;
+static void group_changed(void) { g_pivot_set = 0; }
 /* One move, undone whole: per member, where it was and where it went (a curve: its first point). */
 typedef struct {
     int n, curves_gen, *kind;
     float (*from)[4], (*to)[4];
+    double turn, cx, cz; /* a turn: radians about (cx, cz); 0 for a move */
+    int keyed;           /* a turn by , or . : the next one joins it */
 } gradient_move;
 static gradient_move g_moves[UNDO_MAX];
 static int g_move_n;
@@ -471,6 +564,7 @@ static void group_follow(void)
             if (!(g_group.kind[k] == MEMBER_GRADIENT ? drop_g : drop_c))
                 g_group.kind[keep] = g_group.kind[k], g_group.index[keep] = g_group.index[k], keep++;
         g_group.n = keep;
+        group_changed();
         if (keep < before && !new_track)
             say(keep ? "The %s list changed, so %s left the group." : "The %s list changed, so the group was cleared.",
                 drop_g ? "gradient" : "curve", drop_g ? "its gradients" : "its curves");
@@ -490,7 +584,7 @@ static int group_has(int kind, int index)
 static void group_add(int kind, int index)
 {
     if (index >= 0 && group_has(kind, index) < 0 && g_group.n < GROUP_MAX)
-        g_group.kind[g_group.n] = kind, g_group.index[g_group.n] = index, g_group.n++;
+        g_group.kind[g_group.n] = kind, g_group.index[g_group.n] = index, g_group.n++, group_changed();
 }
 
 static void group_counts(int *gradients, int *curves)
@@ -498,6 +592,47 @@ static void group_counts(int *gradients, int *curves)
     *gradients = *curves = 0;
     for (int k = 0; k < g_group.n; k++)
         (*(g_group.kind[k] == MEMBER_GRADIENT ? gradients : curves))++;
+}
+
+static int by_index_down(const void *a, const void *b) { return *(const int *)b - *(const int *)a; }
+
+/* Deletes every gradient in the group (its curves stay, and stay in the group), as one Undo Delete. */
+static void delete_group(void)
+{
+    if (g_move.on || g_box.on) {
+        say("Let go of the mouse button first.");
+        return;
+    }
+    group_follow();
+    static int idx[GROUP_MAX];
+    int n = 0;
+    for (int k = 0; k < g_group.n; k++)
+        if (g_group.kind[k] == MEMBER_GRADIENT)
+            idx[n++] = g_group.index[k];
+    if (!n) {
+        say("The group has no gradients in it.");
+        return;
+    }
+    qsort(idx, (size_t)n, sizeof idx[0], by_index_down);
+    int batch = delete_begin(), done = 0;
+    const char *why = NULL;
+    for (int i = 0; i < n && !why; i++)
+        if (!(why = delete_one(idx[i], batch)))
+            done++;
+    if (done) {
+        int keep = 0;
+        for (int k = 0; k < g_group.n; k++)
+            if (g_group.kind[k] != MEMBER_GRADIENT)
+                g_group.kind[keep] = g_group.kind[k], g_group.index[keep] = g_group.index[k], keep++;
+        g_group.n = keep, group_changed();
+        group_follow(); /* takes the new gradient count, so the curves stay */
+        curvetool_gradients_changed();
+    }
+    if (why)
+        say("Deleted %d of %d, then: %s%s", done, n, why, done ? " Undo Delete brings them back." : "");
+    else
+        say("Deleted %d gradient%s (the ground stays). Undo Delete brings %s back.", done, done == 1 ? "" : "s",
+            done == 1 ? "it" : "them");
 }
 
 /* The line nearest (x, z) within reach ft, a gradient's or a curve's: 1 and *kind, *index, or 0. */
@@ -557,7 +692,7 @@ static int move_begin(int n, const int *kind, const int *index, double x, double
         g_move.kind[k] = kind[k], g_move.index[k] = index[k];
     }
     moves_follow_track();
-    g_move.on = 1, g_move.n = n, g_move.px = x, g_move.pz = z, g_move.cdx = g_move.cdz = 0;
+    g_move.on = 1, g_move.n = n, g_move.px = x, g_move.pz = z, g_move.cdx = g_move.cdz = 0, g_move.turning = 0;
     for (int k = 0; k < n; k++)
         if (kind[k] == MEMBER_CURVE) {
             curvetool_group_move_begin(); /* one curve undo step for the whole drag */
@@ -566,11 +701,78 @@ static int move_begin(int n, const int *kind, const int *index, double x, double
     return 1;
 }
 
+#define TURN_HANDLE_PX 60.0 /* how far above the group's middle its turn handle sits, in screen px */
+#define TURN_SNAP (PI_D / 12)
+#define PI_D 3.14159265358979323846
+
+/* The middle of the box around every end in the group (a curve: every point of its line). 0 if it has nothing. */
+static int group_middle(double *cx, double *cz)
+{
+    double x0 = 1e300, z0 = 1e300, x1 = -1e300, z1 = -1e300;
+    int selected, ends_n = game_gradient_ends(g_ends, 65536, &selected), any = 0;
+    static double pts[CURVE_MAX_ANCHORS * 17][2];
+#define TAKE(px, pz) (x0 = fmin(x0, px), x1 = fmax(x1, px), z0 = fmin(z0, pz), z1 = fmax(z1, pz), any = 1)
+    for (int k = 0; k < g_group.n; k++) {
+        if (g_group.kind[k] == MEMBER_GRADIENT) {
+            if (g_group.index[k] < ends_n) {
+                const float *e = g_ends[g_group.index[k]];
+                TAKE(e[0], e[1]), TAKE(e[2], e[3]);
+            }
+        } else {
+            int count = curvetool_curve_line(g_group.index[k], pts, CURVE_MAX_ANCHORS * 17);
+            for (int p = 0; p < count; p++)
+                TAKE(pts[p][0], pts[p][1]);
+        }
+    }
+#undef TAKE
+    if (!any)
+        return 0;
+    *cx = (x0 + x1) / 2, *cz = (z0 + z1) / 2;
+    return 1;
+}
+
+/* The middle the group turns about: kept from the last turn while the group is the same. */
+static int turn_pivot(double *cx, double *cz)
+{
+    if (!g_pivot_set) {
+        if (!group_middle(&g_pivot_x, &g_pivot_z))
+            return 0;
+        g_pivot_set = 1;
+    }
+    *cx = g_pivot_x, *cz = g_pivot_z;
+    return 1;
+}
+
+int gradtool_turn_shown(void)
+{
+    return game_editor_mode() == MODE_PLACEMENT && !g_placing && g_group.n > 0;
+}
+
+/* Starts turning the group if (x, z) is on its turn handle. */
+static int turn_begin(double x, double z, double ft_per_px)
+{
+    double cx, cz;
+    if (!gradtool_turn_shown() || !turn_pivot(&cx, &cz))
+        return 0;
+    double hx = cx, hz = cz - TURN_HANDLE_PX * ft_per_px; /* z grows down the screen, so up is -z */
+    if (hypot(x - hx, z - hz) > 8 * ft_per_px)
+        return 0;
+    if (!move_begin(g_group.n, g_group.kind, g_group.index, x, z))
+        return 1; /* still ours, so the game doesn't take it as a pick */
+    g_move.turning = 1, g_move.cx = cx, g_move.cz = cz, g_move.a0 = atan2(z - cz, x - cx), g_move.turned = 0;
+    say("Turning the group (%d) in whole degrees: let go to drop it. Shift: 15 degree steps.", g_group.n);
+    return 1;
+}
+
 int gradtool_down(double x, double z, double ft_per_px, int shift, int ctrl)
 {
-    if ((!shift && !ctrl) || game_editor_mode() != MODE_PLACEMENT || g_placing)
+    if (game_editor_mode() != MODE_PLACEMENT || g_placing)
         return 0;
     group_follow();
+    if (!ctrl && turn_begin(x, z, ft_per_px))
+        return 1;
+    if (!shift && !ctrl)
+        return 0;
     int kind = 0, index = -1, hit = member_at(x, z, 8 * ft_per_px, &kind, &index);
     if (ctrl) {
         if (!hit) {
@@ -581,7 +783,7 @@ int gradtool_down(double x, double z, double ft_per_px, int shift, int ctrl)
         if (k >= 0) {
             memmove(&g_group.kind[k], &g_group.kind[k + 1], (size_t)(g_group.n - k - 1) * sizeof g_group.kind[0]);
             memmove(&g_group.index[k], &g_group.index[k + 1], (size_t)(g_group.n - k - 1) * sizeof g_group.index[0]);
-            g_group.n--;
+            g_group.n--, group_changed();
             say_group(member_name(kind, index));
             return 1;
         }
@@ -610,12 +812,42 @@ int gradtool_down(double x, double z, double ft_per_px, int shift, int ctrl)
 
 int gradtool_dragging(void) { return g_move.on || g_box.on; }
 
+/* Turns what g_move holds to `a` radians from where it was at the press. */
+static void turn_apply(double a)
+{
+    double c0 = cos(a), s0 = sin(a), cx = g_move.cx, cz = g_move.cz;
+    for (int k = 0; k < g_move.n; k++) {
+        if (g_move.kind[k] != MEMBER_GRADIENT)
+            continue;
+        const float *e = g_move.ends[k];
+        double ax = e[0] - cx, az = e[1] - cz, bx = e[2] - cx, bz = e[3] - cz;
+        const char *why =
+            game_gradient_set_ends(g_move.index[k], (float)(cx + ax * c0 - az * s0), (float)(cz + ax * s0 + az * c0),
+                                   (float)(cx + bx * c0 - bz * s0), (float)(cz + bx * s0 + bz * c0));
+        if (why) {
+            say("%s", why);
+            g_move.on = 0; /* stop where it is; the release still records what turned */
+            return;
+        }
+    }
+    for (int k = 0; k < g_move.n; k++)
+        if (g_move.kind[k] == MEMBER_CURVE)
+            curvetool_curve_turn(g_move.index[k], cx, cz, a - g_move.turned);
+    g_move.turned = a;
+}
+
 void gradtool_move(double x, double z)
 {
     if (g_box.on)
         g_box.x1 = x, g_box.z1 = z;
     if (!g_move.on)
         return;
+    if (g_move.turning) {
+        double a = remainder(atan2(z - g_move.cz, x - g_move.cx) - g_move.a0, 2 * PI_D);
+        double step = (GetAsyncKeyState(VK_SHIFT) & 0x8000) ? TURN_SNAP : PI_D / 180;
+        turn_apply(floor(a / step + 0.5) * step);
+        return;
+    }
     double dx = x - g_move.px, dz = z - g_move.pz;
     for (int k = 0; k < g_move.n; k++) {
         if (g_move.kind[k] != MEMBER_GRADIENT)
@@ -659,6 +891,29 @@ static void box_end(void)
         say_group("Added");
 }
 
+static int g_turn_keyed; /* the turn gradtool_up records came from , or . */
+
+/* Turns the group by `deg` degrees (positive: clockwise on screen), as one press and release of the handle. */
+static void turn_by(double deg)
+{
+    double cx, cz;
+    if (g_move.on || g_box.on) {
+        say("Let go of the mouse button first.");
+        return;
+    }
+    group_follow();
+    if (!gradtool_turn_shown() || !turn_pivot(&cx, &cz)) {
+        say("Put lines in the group first: Ctrl+drag a box around them.");
+        return;
+    }
+    if (!move_begin(g_group.n, g_group.kind, g_group.index, cx, cz))
+        return;
+    g_move.turning = 1, g_move.cx = cx, g_move.cz = cz, g_move.a0 = 0, g_move.turned = 0;
+    turn_apply(deg * PI_D / 180);
+    g_turn_keyed = 1;
+    gradtool_up();
+}
+
 void gradtool_up(void)
 {
     if (g_box.on) {
@@ -676,6 +931,12 @@ void gradtool_up(void)
     /* One undo step for everything that ended up somewhere else. */
     gradient_move m = {0};
     m.curves_gen = curvetool_curves_gen();
+    int turning = g_move.turning, keyed = g_turn_keyed;
+    if (turning)
+        m.turn = g_move.turned, m.cx = g_move.cx, m.cz = g_move.cz, m.keyed = keyed;
+    else
+        group_changed(); /* moved: the group's middle is somewhere else now */
+    g_move.turning = 0, g_turn_keyed = 0;
     m.kind = malloc(sizeof(int) * g_move.n);
     m.from = malloc(sizeof m.from[0] * g_move.n), m.to = malloc(sizeof m.to[0] * g_move.n);
     int n = g_move.n;
@@ -710,12 +971,29 @@ void gradtool_up(void)
         move_free(&m); /* pressed and let go without moving */
         return;
     }
+    gradient_move *prev = g_move_n ? &g_moves[g_move_n - 1] : NULL;
+    if (keyed && prev && prev->keyed && prev->n == m.n && prev->cx == m.cx && prev->cz == m.cz) {
+        int same = 1; /* the same lines, picked up where the last press left them */
+        for (int k = 0; k < m.n && same; k++)
+            same = prev->kind[k] == m.kind[k] && !memcmp(prev->to[k], m.from[k], sizeof m.from[k]);
+        if (same) {
+            memcpy(prev->to, m.to, sizeof m.to[0] * m.n);
+            prev->turn += m.turn;
+            move_free(&m);
+            say("Turned %d line%s %.0f degrees in all. Ctrl+Z puts %s back.", prev->n, prev->n == 1 ? "" : "s",
+                remainder(prev->turn, 2 * PI_D) * 180 / PI_D, prev->n == 1 ? "it" : "them");
+            return;
+        }
+    }
     if (g_move_n == UNDO_MAX) {
         move_free(&g_moves[0]);
         memmove(&g_moves[0], &g_moves[1], (UNDO_MAX - 1) * sizeof g_moves[0]), g_move_n--;
     }
     g_moves[g_move_n++] = m;
-    if (n == 1)
+    if (turning)
+        say("Turned %d line%s %.1f degrees. Ctrl+Z puts %s back.", m.n, m.n == 1 ? "" : "s", m.turn * 180 / PI_D,
+            m.n == 1 ? "it" : "them");
+    else if (n == 1)
         say("Moved %s %.1f ft. Ctrl+Z puts it back.", member_name(g_move.kind[0], g_move.index[0]), moved_ft);
     else
         say("Moved %d lines %.1f ft. Ctrl+Z puts them back.", m.n, moved_ft);
@@ -735,8 +1013,15 @@ static void undo_move(void)
         return;
     }
     gradient_move *m = &g_moves[g_move_n - 1];
-    static gradient_copy g;
-    int count = game_gradient_count(), done = 0, left = 0, curves = 0, last = -1;
+    int done = 0, left = 0, curves = 0, last = -1;
+    /* Every gradient's ends, read once (not the whole list again for each member: a big group on a big track took
+       seconds). Kept up to date as members go back, so two members left on the same spot find two gradients. */
+    int count = game_gradient_count(), selected;
+    float(*ends)[4] = count > 0 ? malloc(sizeof *ends * (size_t)count) : NULL;
+    if (ends && (game_gradient_ends(ends, count, &selected) != count || game_gradient_count() != count))
+        free(ends), ends = NULL; /* changed between the two reads */
+    if (!ends)
+        count = 0;
     for (int k = 0; k < m->n; k++)
         curves |= m->kind[k] == MEMBER_CURVE;
     if (curves)
@@ -746,12 +1031,13 @@ static void undo_move(void)
         if (m->kind[k] == MEMBER_GRADIENT) {
             int found = -1;
             for (int i = 0; i < count && found < 0; i++)
-                if (game_gradient_copy(i, &g) && g.ax == to[0] && g.az == to[1] && g.bx == to[2] && g.bz == to[3])
+                if (ends[i][0] == to[0] && ends[i][1] == to[1] && ends[i][2] == to[2] && ends[i][3] == to[3])
                     found = i;
             if (found < 0 || game_gradient_set_ends(found, from[0], from[1], from[2], from[3])) {
                 left++;
                 continue;
             }
+            memcpy(ends[found], from, sizeof ends[found]);
             last = found, done++;
         } else {
             /* A curve: the one whose first point is where the move left it. */
@@ -768,14 +1054,19 @@ static void undo_move(void)
             }
             double fx, fz;
             curvetool_curve_first(found, &fx, &fz);
-            curvetool_curve_shift(found, from[0] - fx, from[1] - fz);
+            if (m->turn != 0)
+                curvetool_curve_turn(found, m->cx, m->cz, -m->turn);
+            else
+                curvetool_curve_shift(found, from[0] - fx, from[1] - fz);
             done++;
         }
     }
     if (curves)
         curvetool_group_move_end();
+    free(ends);
     move_free(m);
     g_move_n--;
+    group_changed();
     if (last >= 0)
         game_gradient_select(last);
     if (left)
@@ -802,6 +1093,11 @@ int gradtool_key(int key)
             return 1;
         }
         return 0;
+    }
+    if (mode == MODE_PLACEMENT && !ctrl && gradtool_turn_shown() && (key == ',' || key == '.' || key == '<' || key == '>')) {
+        int shift = key == '<' || key == '>' || (GetAsyncKeyState(VK_SHIFT) & 0x8000);
+        turn_by((key == '.' || key == '>' ? 1 : -1) * (shift ? 15 : 1));
+        return 1;
     }
     if (key == 127 && (mode == MODE_PLACEMENT || mode == MODE_EDIT) && game_selected_gradient() >= 0) {
         delete_selected();
@@ -890,7 +1186,8 @@ int gradtool_rows(panel_row *rows, int max, int *kinds, int *args)
         }
         if (g_undo_count && same_track(g_deleted_track)) {
             static char undo_label[48];
-            snprintf(undo_label, sizeof undo_label, g_undo_count > 1 ? "Undo Delete (%d)" : "Undo Delete", g_undo_count);
+            int steps = delete_batches();
+            snprintf(undo_label, sizeof undo_label, steps > 1 ? "Undo Delete (%d)" : "Undo Delete", steps);
             ROW(GT_UNDO_DELETE, ROWK_BUTTON, undo_label);
         }
         if (mode == MODE_PLACEMENT) {
@@ -902,6 +1199,14 @@ int gradtool_rows(panel_row *rows, int max, int *kinds, int *args)
                     snprintf(r->text, sizeof r->text, "%d gradient%s, %d curve%s", gradients, gradients == 1 ? "" : "s",
                              curves, curves == 1 ? "" : "s");
                 ROW(GT_CLEAR_GROUP, ROWK_BUTTON, "Clear Group");
+                if (gradients) {
+                    static char del_label[48];
+                    snprintf(del_label, sizeof del_label, gradients == 1 ? "Delete the Group's Gradient"
+                                                                         : "Delete the Group's %d Gradients", gradients);
+                    ROW(GT_DELETE_GROUP, ROWK_BUTTON, del_label);
+                }
+                ROW(GT_TURN_LEFT, ROWK_BUTTON, "Turn Left 1 deg (,)");
+                ROW(GT_TURN_RIGHT, ROWK_BUTTON, "Turn Right 1 deg (.)");
             }
             if (ROW(GT_HINT, ROWK_HINT, ""))
                 snprintf(r->text, sizeof r->text, "Ctrl+click: add or drop a line");
@@ -909,6 +1214,10 @@ int gradtool_rows(panel_row *rows, int max, int *kinds, int *args)
                 snprintf(r->text, sizeof r->text, "Ctrl+drag: box around middles");
             if (g_group.n && ROW(GT_HINT, ROWK_HINT, ""))
                 snprintf(r->text, sizeof r->text, "Shift+drag a gold line: move all");
+            if (g_group.n && ROW(GT_HINT, ROWK_HINT, ""))
+                snprintf(r->text, sizeof r->text, "Drag the ring: turn (Shift: 15)");
+            if (g_group.n && ROW(GT_HINT, ROWK_HINT, ""))
+                snprintf(r->text, sizeof r->text, ", . turn 1 deg (Shift: 15)");
         }
         moves_follow_track();
         if (mode == MODE_PLACEMENT && g_move_n) {
@@ -923,10 +1232,22 @@ int gradtool_rows(panel_row *rows, int max, int *kinds, int *args)
                 snprintf(r->text, sizeof r->text, "None yet: export one to start");
         } else {
             g_saved_choice = g_saved_choice < g_saved_count ? g_saved_choice : 0;
-            /* The chosen file across the whole row; a click lists them all under it, newest first. */
-            if (ROW(GT_SAVED, ROWK_BUTTON, g_saved[g_saved_choice].name))
+            /* The chosen file across the whole row; a click lists them all under it, newest first. Renaming turns
+               this row into the name field (curvetool.c), and Place / Put Back into Keep Name / Cancel. */
+            int naming = name_editing(NAME_SAVED_GRADIENT, 0);
+            if (naming) {
+                if (ROW(NAME_FIELD_ROW, ROWK_BUTTON, name_field_label()))
+                    r->on = 1;
+                if (ROW(GT_HINT, ROWK_HINT, ""))
+                    snprintf(r->text, sizeof r->text, "%s", name_field_hint());
+            } else if (ROW(GT_SAVED, ROWK_BUTTON, g_saved[g_saved_choice].name)) {
                 r->on = g_list_open;
-            if (g_list_open) {
+                r->dropdown = g_list_open ? DROPDOWN_OPEN : DROPDOWN_CLOSED;
+            }
+            if (naming) {
+                ROW(NAME_KEEP_ROW, ROWK_BUTTON, "Keep Name (Enter)");
+                ROW(NAME_CANCEL_ROW, ROWK_BUTTON, "Cancel (Esc)");
+            } else if (g_list_open) {
                 int first, last;
                 panel_list_range(PANEL_LIST_SAVED_GRADIENTS, g_saved_count, &first, &last);
                 if (first > 0 && ROW(PANEL_LIST_UP, ROWK_BUTTON, panel_list_more(PANEL_LIST_SAVED_GRADIENTS, 1, first)))
@@ -946,9 +1267,10 @@ int gradtool_rows(panel_row *rows, int max, int *kinds, int *args)
                     snprintf(r->text, sizeof r->text, "Click the map where A goes");
                 if (ROW(GT_CANCEL_PLACE, ROWK_BUTTON, "Cancel Placing (Esc)"))
                     r->on = 1;
-            } else {
+            } else if (!naming) {
                 ROW(GT_PLACE, ROWK_BUTTON, "Place On Map");
                 ROW(GT_PUT_BACK, ROWK_BUTTON, "Put Back Where It Was");
+                ROW(GT_RENAME, ROWK_BUTTON, "Rename Saved Gradient");
             }
         }
         ROW(GT_FOLDER, ROWK_BUTTON, "Open Gradients Folder");
@@ -981,9 +1303,12 @@ void gradtool_press(int kind, int arg)
     case GT_DELETE: delete_selected(); break;
     case GT_UNDO_DELETE: undo_delete(); break;
     case GT_UNDO_MOVE: undo_move(); break;
+    case GT_DELETE_GROUP: delete_group(); break;
+    case GT_TURN_LEFT: turn_by((GetAsyncKeyState(VK_SHIFT) & 0x8000) ? -15 : -1); break;
+    case GT_TURN_RIGHT: turn_by((GetAsyncKeyState(VK_SHIFT) & 0x8000) ? 15 : 1); break;
     case GT_CLEAR_GROUP:
         if (!g_move.on && !g_box.on) {
-            g_group.n = 0;
+            g_group.n = 0, group_changed();
             say("Group cleared.");
         }
         break;
@@ -1022,6 +1347,13 @@ void gradtool_press(int kind, int arg)
         break;
     }
     case GT_FOLDER: open_folder(); break;
+    case GT_RENAME:
+        g_list_open = 0;
+        if (g_saved_choice >= 0 && g_saved_choice < g_saved_count) {
+            wcscpy_s(g_renaming, MAX_PATH, g_saved[g_saved_choice].path);
+            name_begin(NAME_SAVED_GRADIENT, 0, g_saved_choice, g_saved[g_saved_choice].name);
+        }
+        break;
     case GT_SWEEP_SIDE: g_side = (g_side + 1) % 3; break;
     case GT_BERM_PREVIEW: bermpreview_toggle(); break;
     }
@@ -1126,6 +1458,27 @@ void gradtool_scene(scene *out, double mouse_x, double mouse_z, double ft_per_px
                 float (*pt)[2] = &out->pt[it->first];
                 pt[0][0] = (float)g_box.x0, pt[0][1] = (float)g_box.z0, pt[1][0] = (float)g_box.x1, pt[1][1] = (float)g_box.z0;
                 pt[2][0] = (float)g_box.x1, pt[2][1] = (float)g_box.z1, pt[3][0] = (float)g_box.x0, pt[3][1] = (float)g_box.z1;
+            }
+        }
+        /* The group's turn handle: a dot at its middle and a line up to a ring (which follows the turn while dragging). */
+        double cx = 0, cz = 0;
+        int show_turn = !g_box.on && gradtool_turn_shown() &&
+                        (g_move.on ? (g_move.turning ? (cx = g_move.cx, cz = g_move.cz, 1) : 0) : turn_pivot(&cx, &cz));
+        if (show_turn) {
+            static const float ring[4] = {1, 1, 1, 0.95f};
+            double r = TURN_HANDLE_PX * g_ft_per_px, a = -PI_D / 2 + (g_move.turning ? g_move.turned : 0);
+            double hx = cx + r * cos(a), hz = cz + r * sin(a);
+            line(out, cx, cz, hx, hz, faint);
+            dot(out, cx, cz, 0.45f, gold);
+            enum { STEPS = 24 };
+            scene_item *it = add(out, SCENE_LINE, ring, STEPS);
+            if (it) {
+                it->closed = 1, it->size = 2;
+                for (int i = 0; i < STEPS; i++) {
+                    double t = i * 2 * PI_D / STEPS;
+                    out->pt[it->first + i][0] = (float)(hx + 7 * g_ft_per_px * cos(t));
+                    out->pt[it->first + i][1] = (float)(hz + 7 * g_ft_per_px * sin(t));
+                }
             }
         }
         if (held || g_move.on || g_box.on)

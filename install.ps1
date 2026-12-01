@@ -8,8 +8,9 @@ param(
 $ErrorActionPreference = "Stop"
 
 function Test-OurDll($path) {
-    # Ours has the extra export "mxmod_version"; look for the name in the file.
-    return (Test-Path $path) -and ([IO.File]::ReadAllText($path, [Text.Encoding]::ASCII) -match "mxmod_version")
+    # Ours reads the MXMOD_PRETEND_UNARMED switch, a name no other DLL has. Not "mxmod_version": another mod that
+    # looks for ours (DEVELOPERS.md) has that name in it too, and would be overwritten.
+    return (Test-Path $path) -and ([IO.File]::ReadAllText($path, [Text.Encoding]::ASCII) -match "MXMOD_PRETEND_UNARMED")
 }
 
 if (-not (Test-Path $Dll)) { throw "No build at $Dll. Run build.bat first." }
@@ -19,7 +20,7 @@ if (Get-Process mx -ErrorAction SilentlyContinue) { throw "Close MX Simulator fi
 $target = Join-Path $Game "opengl32.dll"
 $chained = Join-Path $Game "opengl32_mxs.dll"
 
-if (-not (Test-OurDll $Dll)) { throw "$Dll isn't the editor mod (no mxmod_version export)." }
+if (-not (Test-OurDll $Dll)) { throw "$Dll isn't the editor mod (its marker MXMOD_PRETEND_UNARMED is missing)." }
 
 $renamed = $false
 if ((Test-Path $target) -and -not (Test-OurDll $target)) {

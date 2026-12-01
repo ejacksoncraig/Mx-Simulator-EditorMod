@@ -6,6 +6,86 @@ What each version of the MX Simulator Tools editor mod added or changed, newest 
 Versions before 0.36 were rebuilt from the notes in `.claude/skills/mx-editor-mod/ingame-tools.md` and from the text in
 each packaged DLL in `dist\` (0.26.0 onward), since git has only one commit. Nothing was found for 0.22, 0.24 or 0.26.
 
+## 0.55.1 (2026-11-28)
+- Dropdowns (the chosen curve preset, brush preset, profile section and saved gradient) show a drawn arrow at the right
+  end of the row, behind a thin divider: pointing down while the list is closed, up while it's open. It replaces the
+  "v" / "^" typed after the name, which read as a letter. The arrow is in the button's own text colour (light at rest,
+  black when the row is lit), so it looks like part of the game's widget. Saved Gradients' dropdown had no mark at all
+  and now has the arrow too. A name too long for the space left of the divider ends in "..."; the open list shows it
+  whole.
+- Checked against a drawing of the rows at 1080p with the game's colours; not tried in the game yet.
+
+## 0.55.0 (2026-11-28)
+- **Renaming, redone** (curve and brush presets, profile sections, and now saved gradients). Rename turns the name's
+  own row into the field, lit, so nothing else on the panel moves: Rename becomes Keep Name (Enter) and Delete becomes
+  Cancel (Esc). The old name starts selected: the first key typed replaces it, Backspace clears it, and a click on the
+  field keeps it to edit its end. Ctrl+Backspace deletes a word, Ctrl+A selects the whole name again, and a blinking
+  caret shows where typing goes; a long name shows its end. Enter, or a click anywhere else on the panel or the map,
+  keeps the name; only Esc or Cancel throws it away. Spaces at the ends are dropped, an empty name keeps the old one,
+  and a name you didn't change says nothing.
+- The field closes, keeping what was typed, as soon as its row is off the panel (another mode, a folded group). Before,
+  a rename left open that way kept every key, the right-button pan and Backspace undo with it, until you found the
+  preset rows again. Right-button panning and the wheel now work while a name is being typed.
+- **Rename Saved Gradient** (SAVED GRADIENTS): renames the file in the gradients folder. Names with \ / : * ? " < > |,
+  or one another saved gradient already has, are refused with a message.
+- **Show Hotkeys** (under VIEW): lists every key and click the mod adds for the tool or editor mode on screen (Curve
+  Path, Curve Profile, Placement, Gradient Edit, Statues, Decals, placing a saved gradient, typing a name), and the
+  ones that work everywhere.
+- **The panel scrolls when it's taller than the window.** It used to show the first 40 rows and drop the rest without a
+  word. Now a "^ N rows above" / "v N rows below" row says what's hidden; click it to scroll 8 rows, or use the wheel
+  anywhere on the panel that isn't a list (3 rows a notch).
+- Faster: Ctrl+Z after moving or turning a big gradient group reads the gradient list once, not once per gradient per
+  member (200 lines on a 1500-gradient track took seconds).
+- Profile writes (Paste At Picked Point, Set From Terrain, a range drag on the graph) and the app's SET_GRADIENT now
+  respect the editor's edit lock, as every other write does.
+- Online sessions start faster: the mod no longer hashes mx.exe when there's no `--editor` on the command line.
+- The chained `opengl32_mxs.dll` (MXS Remastered, shaders): a GL call it doesn't export goes to Windows' own opengl32
+  instead of crashing; a copy of this mod under that name is refused instead of hanging the game; and the log says
+  when either happens, or when the DLL is there but won't load.
+- install.bat, uninstall.bat and the .ps1 scripts now recognise this mod by the `MXMOD_PRETEND_UNARMED` name inside it,
+  not by `mxmod_version`. Another mod that checks for this one (as DEVELOPERS.md suggests) has `mxmod_version` in it
+  too, and install would have overwritten it. Every earlier build of this mod has the new marker, so updating works.
+- Built and its chained-DLL check run against real DLLs; not tried in the game yet.
+
+## 0.54.0 (2026-11-28)
+- Curve tool, **Bake Side Left / Right** bakes a new shape. With Left, the curve line is the left inner line: the left
+  side is only the fade, from the line out to Outer - Inner. The right side is as with Both: full height out to the
+  right inner line, then the fade to the right outer line. Right is the mirror image. No side ends in a hard edge any
+  more (0.40.1 kept full height across both inner lines and cut the other side off at its inner line).
+- Bank still tilts around the curve line. With Inner at 0, Left and Right bake the same as Both; with Inner equal to
+  Outer, the one-sided fade is 0 ft wide, so that side is a wall at the line.
+- The guide lines in Curve Path mode show the new shape: that side's outer line sits Outer - Inner from the curve line,
+  and its inner line isn't drawn, since it is the curve line. The panel hint says "Line is the left edge of the full
+  height".
+- Bakes skip the cells past the fade instead of working out a height that isn't used, so Live Preview and Apply do a
+  little less work. Both bakes the same ground as before.
+- Checked with a straight test curve (Inner 10, Outer 20, Bank 0 and 0.2); not tried in the game yet.
+
+## 0.53.1 (2026-11-28)
+- Statue links from MX Simulator Tools now follow a save made in any editor mode. Before, the links file was only
+  brought up to date while you were in Statues mode (13): move a linked piece, switch modes, press `s`, and the app
+  lost the pieces whose statue lines had changed.
+
+## 0.53.0 (2026-11-25)
+- Gradient Placement (9): turn the group **1 degree at a time** with `,` (left) and `.` (right), or the new **Turn Left
+  1 deg** / **Turn Right 1 deg** buttons under GRADIENT GROUP. Hold Shift for 15 degrees. Presses in a row are one
+  Ctrl+Z step.
+- Dragging the ring now turns in whole degrees (Shift: 15).
+- The group turns about the same middle until the group changes (lines added or dropped, a Shift move, a delete), so
+  many small turns don't drift it sideways.
+
+## 0.52.0 (2026-11-25)
+- Gradient Placement (9): **Delete the Group's N Gradients** (under GRADIENT GROUP) deletes every gradient in the
+  group at once. Curves in the group stay, and stay in the group. The ground stays as it is.
+- **Undo Delete** brings back a whole group delete in one press, each gradient in its old place in the list. It now
+  keeps up to 4096 deleted gradients (it was 16), and its count is the number of presses it can undo.
+
+## 0.51.0 (2026-11-25)
+- Gradient Placement (9): **turn the gradient group.** With lines in the group (Ctrl+drag a box or Ctrl+click), a ring
+  handle sits above the group's middle. Drag it to turn every gradient and curve in the group around that middle.
+  Hold Shift to turn in 15 degree steps. Gradients turn both ends; curves turn every point and handle. Ctrl+Z puts
+  the whole turn back. Profiles and the ground don't change until you bake, as with a move.
+
 ## 0.50.1 (2026-11-25)
 - Faster: the editor's frame rate no longer drops on tracks with many gradients. The mod checked that game memory was
   safe to read hundreds or thousands of times a frame, at the cost of a system call each time. Holding Shift or Ctrl in

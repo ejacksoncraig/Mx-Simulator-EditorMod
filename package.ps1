@@ -8,8 +8,8 @@ $ErrorActionPreference = "Stop"
 if ($LASTEXITCODE -ne 0) { throw "build.bat failed." }
 
 $dll = Join-Path $PSScriptRoot "build\opengl32.dll"
-if (-not ([IO.File]::ReadAllText($dll, [Text.Encoding]::ASCII) -match "mxmod_version")) {
-    throw "$dll isn't the editor mod (no mxmod_version export)."
+if (-not ([IO.File]::ReadAllText($dll, [Text.Encoding]::ASCII) -match "MXMOD_PRETEND_UNARMED")) {
+    throw "$dll isn't the editor mod (its marker MXMOD_PRETEND_UNARMED is missing)."
 }
 $version = (Select-String -Path (Join-Path $PSScriptRoot "src\protocol.h") -Pattern 'MXMOD_VERSION "([^"]+)"').Matches[0].Groups[1].Value
 

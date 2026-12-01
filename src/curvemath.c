@@ -208,13 +208,15 @@ int curve_paint(double *grid, int at_row, int at_col, int rows, int cols, int wi
             size_t k = (size_t)r * w + col;
             if (!isfinite(nearest[k]))
                 continue;
-            /* One side only: side > 0 is right of the curve, looking from its start to its end on the map. The
-               full-height core between the two inner lines is kept; only the other side's fade (inner to outer) is
-               left out, so that side ends in a hard edge at its inner line. */
-            if ((bake_side == CURVE_SIDE_LEFT && side[k] > inner) || (bake_side == CURVE_SIDE_RIGHT && side[k] < -inner))
-                continue;
-            double gap = nearest[k];
-            double weight = outer > inner ? brush_weight(gap, inner, outer) : (gap <= outer ? 1 : 0);
+            /* Bake Side Left or Right: the curve line is that side's inner line, so that side is only the fade, from
+               the line out to (outer - inner). The other side is as with Both: full height to its inner line, then the
+               fade to its outer line. side > 0 is right of the curve, looking from its start to its end on the map. */
+            double gap = nearest[k], in = inner, out = outer;
+            if ((bake_side == CURVE_SIDE_LEFT && side[k] < 0) || (bake_side == CURVE_SIDE_RIGHT && side[k] > 0))
+                in = 0, out = outer - inner;
+            double weight = out > in ? brush_weight(gap, in, out) : (gap <= out ? 1 : 0);
+            if (weight <= 0)
+                continue; /* past the fade: the ground stays as it is */
             double *cell_h = &grid[(size_t)(row0 + r - at_row) * cols + (col0 + col - at_col)];
             double current = *cell_h;
             double height = profile_height(c->p, c->points, along[k]) + bank * side[k];

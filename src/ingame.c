@@ -367,6 +367,51 @@ static void draw_scene(const scene *s, const map_view *v, float u_ft)
 
 static void brush_outline(scene *s, const curve_view *v, double mx, double mz);
 
+/* A dropdown row (the chosen preset, section or saved gradient) is the game's button with an arrow drawn at its right
+   end: a thin divider, then a filled triangle pointing down while the list is closed and up while it's open. It's drawn,
+   not typed: a "v" after the name read as a letter. In the button's own text colour (the game's: light on the grey box,
+   black on the lit one), so it reads as part of the widget. Drawn in the row's space, where the button's box is x 0..20,
+   y 0..1, y up. */
+enum { DROPDOWN_TEXT_MAX = 33 }; /* characters left of the divider at the font's width (40 fill the whole row) */
+
+static const char *dropdown_label(int i, const char *label)
+{
+    static char cut[MAX_ROWS][DROPDOWN_TEXT_MAX + 1];
+    if (!label || strlen(label) <= DROPDOWN_TEXT_MAX)
+        return label;
+    snprintf(cut[i], sizeof cut[i], "%.*s...", DROPDOWN_TEXT_MAX - 3, label); /* the whole name shows in the open list */
+    return cut[i];
+}
+
+static void dropdown_arrow(int open, int lit)
+{
+    int *batch = *(int **)(g_base + RVA_PTR_BATCH_FLAG);
+    const float cx = 19.05f, half = 0.36f, lo = 0.30f, hi = 0.70f; /* about 12 by 7 px at 1080p */
+    fff_fn vertex = GAME(RVA_VERTEX, fff_fn);
+    GAME(RVA_ENABLE, i_fn)(GL_BLEND);
+    GAME(RVA_BIND_TEXTURE, ii_fn)(GL_TEXTURE_2D, **(int **)(g_base + RVA_PTR_WHITE_TEX));
+    GAME(RVA_BLEND_FUNC, ii_fn)(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    GAME(RVA_BEGIN, i_fn)(7);
+    *batch = 1;
+    if (lit)
+        set_colour(0, 0, 0, 0.3f);
+    else
+        set_colour(0.9f, 0.9f, 0.9f, 0.25f);
+    quad(18.0f, 0.15f, 18.07f, 0.85f); /* the divider: this end of the row opens the list */
+    if (lit)
+        set_colour(0, 0, 0, 1);
+    else
+        set_colour(0.9f, 0.9f, 0.9f, 0.8f);
+    /* One triangle as a quad with a corner given twice, counter-clockwise like the game's quads. */
+    if (open)
+        vertex(cx - half, lo, 0), vertex(cx + half, lo, 0), vertex(cx, hi, 0), vertex(cx, hi, 0);
+    else
+        vertex(cx - half, hi, 0), vertex(cx, lo, 0), vertex(cx, lo, 0), vertex(cx + half, hi, 0);
+    *batch = 0;
+    GAME(RVA_END, v_fn)();
+    GAME(RVA_DISABLE, i_fn)(GL_BLEND);
+}
+
 /* Draw on top of the editor, in the same screen space as the game's panel (translate to the top-left, 1 unit = 1/64 of
    the height, y up): the app's scene, then our panel if one of our tools is active. */
 static void overlay_draw(void)
@@ -447,8 +492,10 @@ static void overlay_draw(void)
         int hot = over_row(i) || g_slide_row == i;
         next_row(pos, scale, 0, -1.5f);
         if (row->kind == ROWK_BUTTON) {
-            g_btn[i].label = row->label;
+            g_btn[i].label = row->dropdown ? dropdown_label(i, row->label) : row->label;
             GAME(RVA_BUTTON, button_fn)(&g_btn[i], row->on || hot, pos, scale, 20.0f, 0.0f);
+            if (row->dropdown)
+                dropdown_arrow(row->dropdown == DROPDOWN_OPEN, row->on || hot);
         } else if (row->kind == ROWK_CHOICE) {
             g_ch[i].label = row->label, g_ch[i].options = row->options, g_ch[i].count = row->count;
             g_ch[i].selected = row->selected;
@@ -1006,6 +1053,7 @@ static int key_detour(int key, int down)
                 if (over_row(i)) {
                     InterlockedIncrement(&g_presses);
                     if (g_panel[i].kind == ROWK_SLIDER) {
+                        curvetool_name_click_away(); /* a name being typed is kept, as with any other click */
                         g_slide_row = i;
                         slide_to_mouse(i);
                     } else {
@@ -1046,8 +1094,12 @@ static int key_detour(int key, int down)
                 curvetool_mouse(&gv, CURVE_UP, mouse_x(), mouse_y(), 0, 0, 0);
             return 1;
         }
-        /* Typing a section's name: every key is ours (the game would act on s, f, numbers...); the mouse still works. */
-        if (curvetool_typing() && key != left) {
+        /* Typing a name: every key is ours (the game would act on s, f, numbers...). A click on the map keeps the name
+           and gives the keyboard back, then goes on as a click. */
+        if (curvetool_typing() && key == left && down)
+            curvetool_name_click_away();
+        int pan = key == (*(int **)(g_base + RVA_PTR_KEYS))[9] || (key >= 0x100c && key <= 0x100e); /* pan, wheel */
+        if (curvetool_typing() && key != left && !pan) {
             if (down && key < 0x1000)
                 curvetool_type(key); /* each key also comes as a raw 0x10xx code; the character is the one */
             return 1;
@@ -1124,9 +1176,11 @@ static int key_detour(int key, int down)
                 }
             } else if (key == left && down && *(int *)(g_base + RVA_HOVERED_WIDGET) < 0 &&
                        mouse_x() >= 21.25f * (win_h() / 64.0f) &&
-                       ((GetAsyncKeyState(VK_SHIFT) & 0x8000) || (GetAsyncKeyState(VK_CONTROL) & 0x8000)) &&
+                       ((GetAsyncKeyState(VK_SHIFT) & 0x8000) || (GetAsyncKeyState(VK_CONTROL) & 0x8000) ||
+                        gradtool_turn_shown()) &&
                        game_editor_mode() == 9 && gradient_grab()) {
-                /* In Placement: Shift+press moves a line whole (or the group it's in), Ctrl+press makes the group. */
+                /* In Placement: Shift+press moves a line whole (or the group it's in), Ctrl+press makes the group, a
+                   press on the group's turn handle turns it. */
                 g_gradient_press = 1;
                 return 1;
             } else if (down && key < 0x1000 && gradtool_key(key)) {

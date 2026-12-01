@@ -3,11 +3,12 @@ rem MX Simulator Tools editor mod: copies opengl32.dll into the game folder. Off
 setlocal
 
 rem The mod's DLL: beside this script (a players' zip), else the repo's build folder (run from a clone).
-rem Only ever install this mod: the DLL must be ours (it has the mxmod_version export).
+rem Only ever install this mod: the DLL must be ours. Its marker is the MXMOD_PRETEND_UNARMED switch it reads, a name
+rem no other DLL has (not "mxmod_version": a mod that looks for ours has that name in it too).
 set "SRC=%~dp0opengl32.dll"
 if not exist "%SRC%" set "SRC=%~dp0..\build\opengl32.dll"
 if not exist "%SRC%" goto nodll
-findstr /m "mxmod_version" "%SRC%" >nul
+findstr /m "MXMOD_PRETEND_UNARMED" "%SRC%" >nul
 if errorlevel 1 goto nodll
 
 rem The game folder needs admin to write: ask for it once.
@@ -41,7 +42,7 @@ if not errorlevel 1 goto running
 
 set "RENAMED="
 if not exist "%GAME%\opengl32.dll" goto copy
-findstr /m "mxmod_version" "%GAME%\opengl32.dll" >nul
+findstr /m "MXMOD_PRETEND_UNARMED" "%GAME%\opengl32.dll" >nul
 if not errorlevel 1 goto copy
 rem Another opengl32.dll is there (MXS Shaders?): keep it as opengl32_mxs.dll, which the mod loads.
 if exist "%GAME%\opengl32_mxs.dll" goto both

@@ -784,11 +784,13 @@ int statuetool_key(int key, int ctrl, double mouse_x, double mouse_z)
 
 void statuetool_frame(void)
 {
+    /* In every mode: the game's save (s, from any mode) rewrites the statues file, and the links file has to follow
+       it, or the app loses the pieces whose line text changed. */
+    statuelinks_frame();
     if (game_editor_mode() != MODE_STATUES || !game_statues_known()) {
         g_box.on = g_move.on = g_move.wrote = 0;
         return;
     }
-    statuelinks_frame();
     int n = game_statue_count();
     if (g_list_n >= 0 && n != g_list_n) {
         /* A statue was added or deleted: the indices no longer mean the same statues. */

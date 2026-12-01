@@ -96,6 +96,7 @@ void scene_drop_tool(void);   /* game thread: our tool is off (the game's took o
 
 /* proxy.c */
 const wchar_t *mx_real_gl_path(void);
+const char *mx_chain_note(void); /* "" or why the chained opengl32_mxs.dll wasn't (fully) used */
 
 /* pipe.c */
 void pipe_start(void);
