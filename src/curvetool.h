@@ -310,6 +310,7 @@ void decaltool_scene(scene *out, double mouse_x, double mouse_z, double ft_per_p
 /* game.c: the editor's statues (game/statues.md). Game thread only. */
 typedef struct {
     float x, y, z, rot; /* y is the world height the game's update wrote (ground + offset); only x, z, rot are set */
+    float offset;       /* height above the ground (the file's y); read only, game_statue_set_offset writes it */
 } statue_pose;
 int game_statues_known(void);                   /* this build's statue list and update are ported and check out */
 int game_statue_count(void);                    /* 0 when unreadable */
@@ -318,6 +319,9 @@ int game_statue_selected(void);                 /* Statues mode's selection, -1 
 const char *game_statue_editable(void);         /* NULL when an edit may go ahead, else why not */
 /* Each NULL on success, else why. They call the game's statue update and set the track's modified flag. */
 const char *game_statue_set_pose(int i, const statue_pose *p); /* x, z and rot */
+/* Height above the ground; the update then puts its world height at ground + offset. in_game_drag: the game's own drag
+   of that statue holds the mouse button, which is allowed then (the edit lock still isn't). */
+const char *game_statue_set_offset(int i, float offset, int in_game_drag);
 const char *game_statue_snap(int i);            /* the game's Snap to Gradient, on the selected gradient */
 /* The game's own statue add and delete (its `d` and Del). Call game_statues_changed once after a batch of them. */
 int game_statue_copies_known(void);
@@ -352,11 +356,15 @@ int statuelinks_count(void);                  /* how many pieces have two or mor
 void statuelinks_copied(const int *from, const int *to, int n);
 
 /* statuescale.c: resized copies of a statue's mesh and shape, in the app's layout (statue/scaled/<mesh>-<pct>pct/). */
-/* The files for statue files (mesh, shape) at `by` times their present size: written if needed, names put in out_*.
-   NULL on success, else why. *total gets the size against the original. */
-const char *statuescale_files(const char *mesh, const char *shape, double by, char *out_mesh, char *out_shape, size_t cap,
-                              double *total);
-double statuescale_factor(const char *mesh); /* how many times its original size a mesh is (1 for an original) */
+typedef struct {
+    double x, y, z; /* width (the mesh's x), height (y), length (z): times the size */
+} scale3;
+/* The files for statue files (mesh, shape) at `by` times their present size on each axis: written if needed, names put
+   in out_*. NULL on success, else why. *total gets the size against the original. */
+const char *statuescale_files(const char *mesh, const char *shape, scale3 by, char *out_mesh, char *out_shape, size_t cap,
+                              scale3 *total);
+scale3 statuescale_factor(const char *mesh); /* how many times its original size a mesh is ({1, 1, 1} for an original) */
+int statuescale_uniform(scale3 f);           /* the same on all three axes */
 
 /* statuetool.c: a group of statues in Statues mode (13), picked with Ctrl+click and Ctrl+drag, moved by dragging one of
    them or snapped to the selected gradient together, with our undo. Its rows go in our panel in mode 13; their kinds start at STATUETOOL_ROW. */

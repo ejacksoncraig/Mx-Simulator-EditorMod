@@ -1,7 +1,12 @@
-# Jcraig's Editor Mod: features (0.55.0)
+# Jcraig's Editor Mod: features (1.0.0)
 
 Tools added to MX Simulator's track editor (`mx.exe --editor`). Offline only. The tools are in the panel at the top
 right. Items marked * are new and haven't been tried in the game yet.
+
+## Install
+- One-file setup, `MX Simulator Editor Setup <version>.exe`: no admin, nothing changed in the game's folder. Its
+  MX Simulator Editor shortcut opens the editor with the tools; the normal shortcut and join links stay online-ready.
+  Uninstall from Windows' installed apps.
 
 ## Curves (curved gradients)
 - Draw and edit curves on the map: points, handles, Alt for a corner, Ctrl to delete a point. New, Delete, Save
@@ -40,17 +45,28 @@ right. Items marked * are new and haven't been tried in the game yet.
 - Brush presets.
 - On build 1684, Smooth uses the brush shape too.
 
+## Billboards
+- The game's billboard Height slider goes up to 150 ft instead of 50. *
+
 ## Statues (build 1684)
 - Statue group: Ctrl+click or Ctrl+box-select statues. The group's statues get gold rings.
 - Drag one statue in the group to move them all.
+- Turn the group as one: drag the ring above its middle (Shift: 15 degree steps), or `,` / `.` and the Turn buttons
+  for 1 degree. *
 - Snap Group to Gradient (button, or `g`). With no group, `g` snaps the clicked statue the same way. *
 - Duplicate Group: `d` puts the copies at the mouse, and the button puts them 10 ft to the side. *
 - Linked pieces from MX Simulator Tools: Ctrl+click one part to take the whole piece. Duplicate keeps each copy linked,
   Snap moves each piece as one, and saving keeps the links in the app. *
 - Statue Size: scale the group or one statue by a percentage, or set it back to Real Size. It writes the same files
   as MX Simulator Tools. *
+- Statue Size with Axes on Separate: Width, Height and Length each get their own percentage, along the object's own
+  axes. Collision spheres move with the stretch but keep the smallest axis's size. *
+- Statue Height: a Height (ft) slider for the group or one statue, -50 to 50 ft above the ground. A group moves
+  together. *
+- Lock Height (off by default): moved statues keep their height in the world instead of following the ground, for the
+  game's own drag and snap as well as the mod's group drag, g and d. *
 - Clicking a statue shows its texture's name. *
-- Ctrl+Z undoes moves, snaps, copies and resizes.
+- Ctrl+Z undoes moves, turns, snaps, copies, heights and resizes.
 
 ## Decals (build 1684)
 - Pick a decal the game's way, by its centre dot or rotate dot. Drag the corners to scale it, a side (its handle or anywhere along that edge) to stretch it, and the handle to rotate it.

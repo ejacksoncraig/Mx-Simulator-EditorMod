@@ -1276,11 +1276,13 @@ void ingame_start(uintptr_t base)
         return;
     }
     snprintf(g_status, sizeof g_status, "on");
+    game_billboard_height_range(1);
     curvetool_start();
 }
 
 void ingame_stop(void)
 {
+    game_billboard_height_range(0);
     wheel_unhook();
     brush_patch(0);
     radial_patch(0);

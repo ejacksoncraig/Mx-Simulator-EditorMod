@@ -88,3 +88,11 @@ Rendering, panel buttons and mouse rules for the gradient modes are in
   store at 0x50fd300), the 0x50fd230 buffer, pending = 1, snapshot -> count 1. **Freed** at 0xee8d0 (0xe0310 each).
 - Only those three places touch idx/count, so a mod that owns Backspace can keep its own deeper history (see
   ingame-tools.md for the plan) without patching the game's ring.
+
+## Billboards' Height slider (1684, read 2026-12-01)
+- The slider struct is at 0x21bb80 (value 0x21bb88, step +0x10, min +0x18, max +0x20): "Height", 0.25, -50..50.
+  1.0: 0x1777a8, 1681: 0x1764e8 (values).
+- Moving it (0xe3c08): with billboard `[0x50fd298]` selected (list ptr window+0x23870, count +0x2387c, stride +0x23880),
+  record +0x10 = (float)value, +4 = ground(x +0, z +8) (0xe06d0 on the terrain) + that, then terrain+0x49570 = 7.
+- Picking a billboard (0xeb950) puts its +0x10 into the slider. Nothing else clamps the height, so the mod only raises
+  the struct's max (0.59.0).

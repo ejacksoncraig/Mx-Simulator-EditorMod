@@ -72,7 +72,7 @@ Bottom of panel: cursor `x y z` (y = ground height under the cursor) and the las
 | Focus | 0.5 | 1/32 | 0..1 | inner (full-strength) radius = Focus · R |
 | Strength | 3 | 0.25 | -5..5 | exponent; actual = 2^Strength (brush clamps to 0..1) |
 | Granularity | 0 (off) | 1/16 ft | 0..1 ft | snap step when dragging Edit points |
-| Height (billboards) | 0 | 0.25 | -50..50 | not gradient related |
+| Height (billboards) | 0 | 0.25 | -50..50 | not gradient related; the mod raises its max to 150 (0.59.0, `game_billboard_height_range`) |
 Keys: `[` / `]` strength ∓ step, `=` / `-` zoom ±0.5 (clamped at min), arrows pan by viewFt/4.
 
 ## 6. Interaction

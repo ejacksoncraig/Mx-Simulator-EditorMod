@@ -95,4 +95,17 @@ each line from the record:
   0x8db70: "Listing directories", "Listing archives", "File index complete"). So a loose file written after startup is
   found; one inside a .saf isn't readable as a loose file. Mod 0.45.0's STATUE SIZE relies on this (`src/statuescale.c`),
   and points a statue at new files with `game_statue_set_files`: add with the new names, swap the two records, take
-  the old one off the end (0x4a390, count - 1), then 0x34e30. Not tried in the game yet.
+  the old one off the end (0x4a390, count - 1), then 0x34e30. Checked in the game by Jackson, 2026-12-01.
+- **Each axis on its own (mod 0.56.0):** the same files with three factors (mesh x = width, y = height, z = length),
+  folder `<mesh>-120x100x150pct`, json `"factor": [1.2, 1, 1.5]`. Normals go by n / f, renormalised; a `.shp` sphere's
+  centre takes each factor and its radius the smallest. The app's `read_record` fails on the list and treats the copy
+  as an original.
+- **Height and Lock Height (mod 0.57.0):** `game_statue_set_offset` writes +0x28, zeroes +0x20, calls the update and
+  sets modified, as a pose write does. World height W is kept after a move by offset += W - (+0x20 after the move).
+  The game's own drag of the selected statue is followed once a frame (x/z changed and +0x20 changed since last frame:
+  the offset is set again, allowed while the game holds the mouse button; the edit lock still refuses). Whether that
+  flickers on rough ground is still to see in game.
+- **Group turn (mod 0.58.0):** positions swing by R(a) about the group's middle (a > 0 clockwise on the map, z down the
+  screen) and rot becomes rot - a, since a statue's local +x is (cos rot, -sin rot); rot >= 3.25 keeps its rot. The
+  middle is kept while the group's indices and the sum of squared distances from it are unchanged (a turn about it
+  leaves that sum alone; a move doesn't).

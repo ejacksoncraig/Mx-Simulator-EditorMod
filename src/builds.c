@@ -63,6 +63,7 @@ static const mx_build g_builds[] = {
         .rva_radial_height = 0x5fa10,
         .rva_profile_height = 0x5f820,
         .rva_radius = 0x177828, .rva_focus = 0x177868, .rva_granularity = 0x1776e8, /* the sliders' values, by their labels */
+        .rva_billboard_height = 0x1777a8,
     },
     { /* ported 2026-11-05 by matching against 1.0 */
         "snapshot 2026-05-14 (1684)", "b1cc5dc3905bf2e319e919fd7359652bab8e8b4e2069bbece2c24241d710f6cf",
@@ -123,6 +124,7 @@ static const mx_build g_builds[] = {
         .rva_radial_height = 0xe54c0,
         .rva_profile_height = 0xe52d0,
         .rva_radius = 0x21bc08, .rva_focus = 0x21bc48, .rva_granularity = 0x21bac8, /* the sliders' values, by their labels */
+        .rva_billboard_height = 0x21bb88,
         /* Decals: found by disassembly of this build (game/decals.md), not yet ported to 1.0 or 1681. */
         .rva_decal_replace = 0xcf70,
         .rva_decal_shift = 0xc020,
@@ -211,6 +213,7 @@ static const mx_build g_builds[] = {
         .rva_radial_height = 0x64640,
         .rva_profile_height = 0x64450,
         .rva_radius = 0x176568, .rva_focus = 0x1765a8, .rva_granularity = 0x176428, /* the sliders' values, by their labels */
+        .rva_billboard_height = 0x1764e8,
     },
 };
 

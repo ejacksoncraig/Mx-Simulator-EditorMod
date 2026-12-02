@@ -6,6 +6,79 @@ What each version of the MX Simulator Tools editor mod added or changed, newest 
 Versions before 0.36 were rebuilt from the notes in `.claude/skills/mx-editor-mod/ingame-tools.md` and from the text in
 each packaged DLL in `dist\` (0.26.0 onward), since git has only one commit. Nothing was found for 0.22, 0.24 or 0.26.
 
+## 1.0.0 (2026-12-01)
+- **The first public release, with a one-file setup:** `MX Simulator Editor Setup 1.0.0.exe` (`launcher/launcher.c`).
+  It installs per user, with no admin prompt, into `%LOCALAPPDATA%\MX Simulator Editor`: a copy of `mx.exe` with the
+  mod beside it, and an **MX Simulator Editor** shortcut (Start menu and desktop) that starts that copy with
+  `--editor` and `MX_HOME` set to the real game folder, so it finds the game's `.saf` packs. The game's own folder is
+  never changed, so **online play is never affected**: the normal shortcut and the server list's join links open the
+  real game without the mod. Nothing needs uninstalling to switch.
+- The setup finds the game from its own uninstall entry, its join-link handler, or the usual folders, and otherwise
+  asks for the folder (with how to find it). The shortcut copies `mx.exe` again whenever the game updates, and finds
+  the game again if it moved.
+- Another GL mod in the game folder (MXS Remastered shaders) is copied in as `opengl32_mxs.dll` and chained; its
+  settings files are copied once and its folders linked.
+- Uninstall from Windows' installed apps: the editor folder, the shortcuts and the entry go; the game and tracks stay.
+  An older install.bat copy in the game folder is pointed out, since it still blocks online play there.
+- Its own icon: the game's flag with a gold EDITOR banner (a gold E badge at small sizes), from
+  `launcher/make_icon.py`.
+- Checked by Jackson on build 1684: the setup installs, the shortcut opens the editor with the mod and the shaders,
+  and the second shortcut appears. Group turn and per-axis statue size were checked in the game too.
+
+## 0.59.0 (2026-12-01)
+- Billboards mode (12): the game's own **Height** slider now goes up to **150 ft** (it stopped at 50). The bottom stays
+  at -50 and the step at 0.25 ft. The mod raises the slider's top while it runs and puts 50 back when it stops; the
+  game limits billboard heights nowhere else (1684: moving the slider writes the picked billboard's height, picking a
+  billboard reads it back), so heights over 50 save and load like any other. Before changing anything the mod checks
+  the slider is the game's own (label "Height", step 0.25, -50 to 50); otherwise the log says so and it's left alone.
+- On 1.0, 1681 and 1684. Not tried in the game yet.
+
+## 0.58.0 (2026-12-01)
+- Statues mode (13): **turn the statue group as one.** With a group, a ring handle sits above the group's middle (the
+  middle of the box around its statues' centres). Drag it to turn every statue about that middle in whole degrees;
+  hold Shift for 15 degree steps. Each statue swings round the middle and turns by the same amount, so the group keeps
+  its shape. A statue set not to turn (rot 3.25 or more) still swings round but keeps its rot; upright ones stay
+  upright.
+- `,` and `.` (or the new **Turn Left 1 deg** / **Turn Right 1 deg** buttons under STATUE GROUP) turn the group
+  1 degree; Shift (or `<` / `>`) turns 15. Presses in a row are one Ctrl+Z step. The middle stays put through a run of
+  turns, so the group doesn't creep sideways.
+- With Lock Height on, turned statues keep their height in the world.
+- Ctrl+Z (Undo Statue Turn) puts every statue back where it was, turned as it was.
+- Show Hotkeys lists the new keys in Statues mode.
+- Not tried in the game yet.
+
+## 0.57.0 (2026-12-01)
+- **STATUE HEIGHT** in Statues mode (13), above STATUE SIZE. It works on the statue group, or the statue the game has
+  selected when there's no group.
+  - **Height (ft)**: the statue's height above the ground, -50 to 50 ft in 0.25 ft steps, like the game's billboard
+    Height slider (a statue already outside that range stretches the slider to fit). With a group, the slider shows
+    the first statue's height and moves every statue by the same amount, so stacked pieces stay stacked. Slides in a
+    row on the same statues are one Ctrl+Z step.
+  - **Lock Height** (Off / On, off each time the game starts): while on, a moved statue keeps its height in the world
+    instead of following the ground. That covers the game's own drag and its Snap to Gradient on the selected statue,
+    a group drag, g, and d (each copy keeps its original's height). The mod does it by setting the statue's height
+    above the ground again after the move, so the statues file saves the right number.
+  - Ctrl+Z (Undo Statue Move / Snap / Height) puts the height back as well as the place.
+- Not tried in the game yet. The game's own drag with the lock on is corrected once a frame, so on bumpy ground the
+  statue might flicker as it's dragged; tell me if it does.
+
+## 0.56.0 (2026-12-01)
+- STATUE SIZE: **Axes** (Linked / Separate). Separate shows Width (%), Height (%) and Length (%) sliders in place of
+  Scale by (%): each press of Scale Group / Scale Statue multiplies the statue's size by its own amount on each axis.
+  Width, height and length are the model's own x, y and z, so a stretch stays along the object however it's turned.
+  Linked works as before.
+- Lighting stays right on a stretched model: each normal is corrected for the stretch.
+- Collision: a sphere can't stretch, so each sphere's centre moves with the stretch and its size follows the smallest
+  axis. Nothing solid sticks out past the model, but a long stretch can leave gaps between spheres.
+- Stretched copies go in `statue/scaled/<mesh>-120x100x150pct/` with `"factor": [1.2, 1, 1.5]` in
+  `mx-tools-scale.json`. MX Simulator Tools can't read that yet and treats such a copy as an original model (safe; its
+  Real Size won't undo the stretch). A resize that lands back on one size for all three axes is written exactly as the
+  app writes it, and Real Size still goes back to the original files.
+- The panel's size readout and the messages show "W 120% H 100% L 150%" when the axes differ.
+- Checked outside the game on `!!ND!!`'s bale: one size matches the app's scaler byte for byte; stretched positions,
+  normals and spheres match the expected numbers; stretch, a second resize, then Real Size went back to the original
+  files. Not tried in the game yet.
+
 ## 0.55.1 (2026-11-28)
 - Dropdowns (the chosen curve preset, brush preset, profile section and saved gradient) show a drawn arrow at the right
   end of the row, behind a thin divider: pointing down while the list is closed, up while it's open. It replaces the

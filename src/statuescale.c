@@ -8,6 +8,13 @@
            <shape>.shp            each sphere's x y z radius scaled
            mx-tools-scale.json    {"source": "@pack/x.jm", "factor": 1.5, "shapes": {"x.shp": "@pack/x.shp"}}
 
+   Each axis on its own (mod 0.56.0; the app doesn't make these yet): width (the mesh's x), height (y) and length (z)
+   get their own factors. The folder is <mesh>-120x100x150pct and the json's factor is [1.2, 1, 1.5]; the app's reader
+   can't read that and treats the copy as an original, which is safe. Normals are corrected for the stretch
+   (n / f, then made unit length again). A collision sphere can't stretch, so its centre takes each axis's factor and
+   its radius the smallest one: never a wall where the model isn't, but a gap can open along a stretched side.
+   A copy of one size on all three axes is written exactly as the app writes it.
+
    A resize always starts again from the original (the json's source), so sizes don't drift, and 100% names the original
    files again. The files are written straight away (the game must load them now), not on Save; the game opens a loose
    file under an @ path directly from disk, before its .saf index (1684 0x8d450), so a file made while it runs is found.
@@ -180,9 +187,18 @@ static char *next_token(char **at)
     return start;
 }
 
-/* A JM1 mesh resized about its origin: scale_jm's output, byte for byte where the numbers allow. */
-static const char *scale_jm(char *data, double f, text *out)
+static int uniform(scale3 f)
 {
+    double big = fmax(fabs(f.x), fmax(fabs(f.y), fabs(f.z))), tol = 1e-9 * (big > 1 ? big : 1);
+    return fabs(f.y - f.x) <= tol && fabs(f.z - f.x) <= tol;
+}
+
+/* A JM1 mesh resized about its origin: scale_jm's output, byte for byte where the numbers allow. Each vertex is
+   x y z, nx ny nz, u v. */
+static const char *scale_jm(char *data, scale3 f, text *out)
+{
+    const double fs[3] = {f.x, f.y, f.z};
+    const int same = uniform(f);
     char *at = data, *tok = next_token(&at);
     if (!tok || strcmp(tok, "JM1") != 0)
         return "Only JM1 meshes can be resized.";
@@ -196,15 +212,30 @@ static const char *scale_jm(char *data, double f, text *out)
         return "The mesh is cut short or damaged, so it can't be resized.";
     put(out, "JM1\n%s %s %s %s %s\n%ld %ld\n", head[0], head[1], head[2], head[3], head[4], verts, tris);
     for (long v = 0; v < verts; v++) {
+        double x[8];
         for (int k = 0; k < 8; k++) {
             char *s = next_token(&at), *end;
             if (!s)
                 return "The mesh is cut short or damaged, so it can't be resized.";
-            double x = strtod(s, &end);
+            x[k] = strtod(s, &end);
             if (end == s)
                 return "The mesh is cut short or damaged, so it can't be resized.";
-            put(out, k ? " %.6f" : "%.6f", k < 3 ? x * f : x);
         }
+        for (int k = 0; k < 3; k++)
+            x[k] *= fs[k];
+        if (!same) {
+            /* A stretched surface leans the other way: the normal goes by 1 / f, then back to unit length. */
+            double n[3], len = 0;
+            for (int k = 0; k < 3; k++)
+                n[k] = x[3 + k] / fs[k], len += n[k] * n[k];
+            if (len > 0) {
+                len = sqrt(len);
+                for (int k = 0; k < 3; k++)
+                    x[3 + k] = n[k] / len;
+            }
+        }
+        for (int k = 0; k < 8; k++)
+            put(out, k ? " %.6f" : "%.6f", x[k]);
         put(out, "\n");
     }
     for (long k = 0; k < tris * 3; k++) {
@@ -216,9 +247,11 @@ static const char *scale_jm(char *data, double f, text *out)
     return out->bad ? "Out of memory." : NULL;
 }
 
-/* Collision spheres resized: each `x y z radius friction stiffness damping` line's first four numbers. */
-static void scale_shp(char *data, double f, text *out)
+/* Collision spheres resized: each `x y z radius friction stiffness damping` line's first four numbers. The centre
+   takes each axis's factor; the radius the smallest, since a sphere can't stretch. */
+static void scale_shp(char *data, scale3 f, text *out)
 {
+    const double r = fmin(f.x, fmin(f.y, f.z));
     char *line = data;
     while (*line) {
         char *eol = line;
@@ -246,7 +279,7 @@ static void scale_shp(char *data, double f, text *out)
             nums = end != parts[k] && *end == 0;
         }
         if (nums) {
-            put(out, "%.6f %.6f %.6f %.6f", v[0] * f, v[1] * f, v[2] * f, v[3] * f);
+            put(out, "%.6f %.6f %.6f %.6f", v[0] * f.x, v[1] * f.y, v[2] * f.z, v[3] * r);
             for (int k = 4; k < n; k++)
                 put(out, " %s", parts[k]);
             put(out, "\n");
@@ -261,7 +294,7 @@ static void scale_shp(char *data, double f, text *out)
 
 typedef struct {
     char source[NAME_CAP];
-    double factor;
+    scale3 factor;
     int shapes;
     char shape_name[MAX_SHAPES][256], shape_source[MAX_SHAPES][NAME_CAP];
 } scale_record;
@@ -310,7 +343,20 @@ static int read_record(const char *folder_rel, scale_record *rec)
         if (!strcmp(key, "source")) {
             got_source = json_string(&r, rec->source, sizeof rec->source);
         } else if (!strcmp(key, "factor")) {
-            got_factor = json_number(&r, &rec->factor);
+            /* One number (the app's), or [width, height, length]. */
+            if (json_peek(&r) == '[') {
+                double v[3];
+                int each = 1, got = 0, ok = 1;
+                while (ok && json_next_item(&r, &each))
+                    ok = got < 3 ? json_number(&r, &v[got++]) : json_skip(&r, 1);
+                got_factor = ok && got == 3 && !r.error;
+                if (got_factor)
+                    rec->factor = (scale3){v[0], v[1], v[2]};
+            } else {
+                double v = 0;
+                got_factor = json_number(&r, &v);
+                rec->factor = (scale3){v, v, v};
+            }
         } else if (!strcmp(key, "shapes")) {
             int each = 1;
             char name[256];
@@ -329,7 +375,7 @@ static int read_record(const char *folder_rel, scale_record *rec)
         }
     }
     free(data);
-    return !r.error && got_source && got_factor && rec->factor > 0;
+    return !r.error && got_source && got_factor && rec->factor.x > 0 && rec->factor.y > 0 && rec->factor.z > 0;
 }
 
 static void put_json_string(text *t, const char *s)
@@ -351,7 +397,10 @@ static int write_record(const wchar_t *folder, const scale_record *rec)
     text t = {0};
     put(&t, "{\n \"source\": ");
     put_json_string(&t, rec->source);
-    put(&t, ",\n \"factor\": %.17g,\n \"shapes\": {", rec->factor);
+    if (uniform(rec->factor))
+        put(&t, ",\n \"factor\": %.17g,\n \"shapes\": {", rec->factor.x);
+    else
+        put(&t, ",\n \"factor\": [%.17g, %.17g, %.17g],\n \"shapes\": {", rec->factor.x, rec->factor.y, rec->factor.z);
     for (int k = 0; k < rec->shapes; k++) {
         put(&t, k ? ",\n  " : "\n  ");
         put_json_string(&t, rec->shape_name[k]);
@@ -367,7 +416,7 @@ static int write_record(const wchar_t *folder, const scale_record *rec)
 }
 
 /* The original a mesh was resized from, and how many times its size it is. Shape likewise (NULL when none). */
-static void origin_of(const char *mesh, const char *shape, char *src_mesh, char *src_shape, double *factor)
+static void origin_of(const char *mesh, const char *shape, char *src_mesh, char *src_shape, scale3 *factor)
 {
     snprintf(src_mesh, NAME_CAP, "%s", mesh);
     snprintf(src_shape, NAME_CAP, "%s", shape);
@@ -377,7 +426,7 @@ static void origin_of(const char *mesh, const char *shape, char *src_mesh, char 
     for (char *p = src_shape; *p; p++)
         if (*p == '\\')
             *p = '/';
-    *factor = 1;
+    *factor = (scale3){1, 1, 1};
     if (!in_scaled_folder(mesh))
         return;
     char rel[NAME_CAP], folder[NAME_CAP];
@@ -400,10 +449,10 @@ static void origin_of(const char *mesh, const char *shape, char *src_mesh, char 
     }
 }
 
-double statuescale_factor(const char *mesh)
+scale3 statuescale_factor(const char *mesh)
 {
     char m[NAME_CAP], s[NAME_CAP];
-    double f;
+    scale3 f;
     origin_of(mesh, "", m, s, &f);
     return f;
 }
@@ -424,7 +473,7 @@ static int make_dirs(const wchar_t *path)
     return is_dir(buf);
 }
 
-static const char *scale_file(const wchar_t *from, const wchar_t *to, double f, int jm)
+static const char *scale_file(const wchar_t *from, const wchar_t *to, scale3 f, int jm)
 {
     size_t len;
     char *data = read_all(from, &len);
@@ -450,7 +499,7 @@ static int starts_with_ci(const wchar_t *s, const wchar_t *prefix)
 }
 
 /* The mesh's LODs (scaled) and its _norm / _spec maps (copied), from its folder into the copy's. */
-static void siblings(const wchar_t *src_mesh, const wchar_t *dest, double f)
+static void siblings(const wchar_t *src_mesh, const wchar_t *dest, scale3 f)
 {
     wchar_t dir[MAX_PATH * 2], stem[MAX_PATH], pattern[MAX_PATH * 2];
     swprintf(dir, MAX_PATH * 2, L"%ls", src_mesh);
@@ -510,22 +559,34 @@ static void safe_stem(const char *path, char *out, size_t cap)
         snprintf(out, cap, "mesh");
 }
 
-const char *statuescale_files(const char *mesh, const char *shape, double by, char *out_mesh, char *out_shape, size_t cap,
-                              double *total)
+int statuescale_uniform(scale3 f)
+{
+    return uniform(f);
+}
+
+static int close_to(double a, double b, double tol)
+{
+    return fabs(a - b) <= tol * (fabs(b) > 1 ? fabs(b) : 1);
+}
+
+const char *statuescale_files(const char *mesh, const char *shape, scale3 by, char *out_mesh, char *out_shape, size_t cap,
+                              scale3 *total)
 {
     if (!mesh[0])
         return "That statue has no mesh to resize.";
     char src_mesh[NAME_CAP], src_shape[NAME_CAP];
-    double was;
+    scale3 was;
     origin_of(mesh, shape, src_mesh, src_shape, &was);
-    double f = was * by;
+    scale3 f = {was.x * by.x, was.y * by.y, was.z * by.z};
+    if (uniform(f))
+        f.y = f.z = f.x; /* one size: written exactly as the app writes it */
     *total = f;
-    if (!(f >= 0.01 && f <= 100))
+    if (!(f.x >= 0.01 && f.x <= 100 && f.y >= 0.01 && f.y <= 100 && f.z >= 0.01 && f.z <= 100))
         return "That would be outside 1% to 10000% of its real size.";
-    if (fabs(f - 1) < 1e-6) {
+    if (close_to(f.x, 1, 1e-6) && close_to(f.y, 1, 1e-6) && close_to(f.z, 1, 1e-6)) {
         snprintf(out_mesh, cap, "%s", src_mesh); /* back at its real size: the original files again */
         snprintf(out_shape, cap, "%s", src_shape);
-        *total = 1;
+        *total = (scale3){1, 1, 1};
         return NULL;
     }
     char track[256];
@@ -539,10 +600,14 @@ const char *statuescale_files(const char *mesh, const char *shape, double by, ch
     if (src_shape[0] && !find_file(src_shape, src_shp_path, MAX_PATH * 2))
         return "Its collision shape isn't a loose file (it's in a .saf pack or gzipped): resize it in MX Simulator Tools.";
 
-    /* The folder: <stem>-<pct>pct, or -2, -3... past ones holding something else. */
+    /* The folder: <stem>-<pct>pct (or -<w>x<h>x<l>pct), or -2, -3... past ones holding something else. */
     char stem[200], base_rel[NAME_CAP], rel[NAME_CAP];
     safe_stem(src_mesh, stem, sizeof stem);
-    snprintf(base_rel, sizeof base_rel, "%s/" SCALED_FOLDER "/%s-%.4gpct", track, stem, f * 100);
+    if (uniform(f))
+        snprintf(base_rel, sizeof base_rel, "%s/" SCALED_FOLDER "/%s-%.4gpct", track, stem, f.x * 100);
+    else
+        snprintf(base_rel, sizeof base_rel, "%s/" SCALED_FOLDER "/%s-%.4gx%.4gx%.4gpct", track, stem, f.x * 100, f.y * 100,
+                 f.z * 100);
     static scale_record rec;
     memset(&rec, 0, sizeof rec);
     wchar_t folder[MAX_PATH * 2];
@@ -558,7 +623,8 @@ const char *statuescale_files(const char *mesh, const char *shape, double by, ch
             return "The track's folder couldn't be found.";
         if (!is_dir(folder))
             break; /* free */
-        if (read_record(rel, &rec) && _stricmp(rec.source, src_mesh) == 0 && fabs(rec.factor - f) < 1e-9 * (f > 1 ? f : 1)) {
+        if (read_record(rel, &rec) && _stricmp(rec.source, src_mesh) == 0 && close_to(rec.factor.x, f.x, 1e-9) &&
+            close_to(rec.factor.y, f.y, 1e-9) && close_to(rec.factor.z, f.z, 1e-9)) {
             reuse = 1;
             break; /* this mesh at this size, made before */
         }

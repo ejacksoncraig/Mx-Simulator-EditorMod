@@ -747,6 +747,36 @@ static double *slider_value(int which)
     return (double *)(slider + 8);
 }
 
+/* The Height slider in Billboards mode (12). Moving it writes the selected billboard's height above the ground
+   (record +0x10 = (float)value, +4 = ground + that) and picking a billboard puts its height in the slider (1684 0xe3c08,
+   0xeb950); nothing else limits the height, so only the struct's max (+0x20) needs to go up. The game's own -50..50 is
+   checked first, so a wrong address or a different slider is never written. */
+void game_billboard_height_range(int raise)
+{
+    static int raised;
+    if (!g_build || !g_build->rva_billboard_height || raised == raise)
+        return;
+    uint8_t *slider = (uint8_t *)(g_base + g_build->rva_billboard_height - 8);
+    if (!mx_readable(slider, 40))
+        return;
+    const char *label = *(const char **)slider;
+    double *v = (double *)(slider + 8); /* value, step, min, max */
+    double want_max = raised ? BILLBOARD_HEIGHT_MAX_FT : 50.0;
+    if (!mx_readable(label, 7) || memcmp(label, "Height", 7) != 0 || v[1] != 0.25 || v[2] != -50.0 || v[3] != want_max) {
+        mx_log("billboards: the Height slider isn't the one checked, so its range was left as it is");
+        return;
+    }
+    if (g_readonly) {
+        mx_log("READONLY: would set the billboard Height slider's max to %g", raise ? BILLBOARD_HEIGHT_MAX_FT : 50.0);
+        return;
+    }
+    v[3] = raise ? BILLBOARD_HEIGHT_MAX_FT : 50.0;
+    if (!raise && v[0] > 50.0)
+        v[0] = 50.0; /* the slider's value back in its own range; billboards keep their heights */
+    raised = raise;
+    mx_log("billboards: Height slider goes up to %g ft", v[3]);
+}
+
 int game_slider_get(int which, double *value, double *step, double *min, double *max)
 {
     double *v = slider_value(which);
@@ -1362,6 +1392,7 @@ const char *game_decal_delete(int i)
 #define S_Y 0x20u
 #define S_Z 0x24u
 #define S_ROT 0x2cu
+#define S_OFFSET 0x28u
 #define S_MIN_STRIDE 0x50 /* the update writes up to +0x4c */
 typedef void (*statue_update_fn)(void *statue);
 
@@ -1418,6 +1449,7 @@ int game_statue_pose(int i, statue_pose *out)
     if (!s)
         return 0;
     out->x = *(float *)(s + S_X), out->y = *(float *)(s + S_Y), out->z = *(float *)(s + S_Z), out->rot = *(float *)(s + S_ROT);
+    out->offset = *(float *)(s + S_OFFSET);
     return 1;
 }
 
@@ -1430,7 +1462,7 @@ int game_statue_selected(void)
 }
 
 /* The game's Snap to Gradient checks the edit lock; a button held by the game is its drag. */
-const char *game_statue_editable(void)
+static const char *statue_editable(int allow_mouse)
 {
     track_info t;
     read_track(&t);
@@ -1440,8 +1472,44 @@ const char *game_statue_editable(void)
         return "No track is open in the editor.";
     if (t.locked)
         return "The editor has this track locked for editing.";
-    if (t.mouse_down)
+    if (t.mouse_down && !allow_mouse)
         return "Let go of the mouse button first.";
+    return NULL;
+}
+
+const char *game_statue_editable(void)
+{
+    return statue_editable(0);
+}
+
+/* The game's update, then modified: what follows any write to a statue's x, z, rot or offset. */
+static void statue_updated(uintptr_t s)
+{
+    *(float *)(s + S_Y) = 0; /* the game's snap writes this too; the update puts ground + offset there */
+    ((statue_update_fn)(g_base + g_build->rva_statue_update))((void *)s);
+    mx_readable_forget();
+    uintptr_t t = 0;
+    if (read_ptr(g_base + RVA_EDITOR_TERRAIN, &t) && t)
+        *(int *)(t + T_FLAGS) = 7;
+}
+
+const char *game_statue_set_offset(int i, float offset, int in_game_drag)
+{
+    const char *why = statue_editable(in_game_drag);
+    if (why)
+        return why;
+    int n;
+    uintptr_t s = statue_at(i, &n);
+    if (!s)
+        return "That statue isn't there any more.";
+    if (!(offset > -1e5f && offset < 1e5f))
+        return "That height isn't usable.";
+    if (g_readonly) {
+        mx_log("READONLY: would set statue %d's height to %.3f", i, offset);
+        return NULL;
+    }
+    *(float *)(s + S_OFFSET) = offset;
+    statue_updated(s);
     return NULL;
 }
 
@@ -1449,12 +1517,7 @@ const char *game_statue_editable(void)
 static void statue_write(uintptr_t s, float x, float z, float rot)
 {
     *(float *)(s + S_X) = x, *(float *)(s + S_Z) = z, *(float *)(s + S_ROT) = rot;
-    *(float *)(s + S_Y) = 0; /* the game's snap writes this too; the update puts ground + offset there */
-    ((statue_update_fn)(g_base + g_build->rva_statue_update))((void *)s);
-    mx_readable_forget();
-    uintptr_t t = 0;
-    if (read_ptr(g_base + RVA_EDITOR_TERRAIN, &t) && t)
-        *(int *)(t + T_FLAGS) = 7;
+    statue_updated(s);
 }
 
 const char *game_statue_set_pose(int i, const statue_pose *p)
@@ -1565,7 +1628,6 @@ const char *game_statue_snap(int i)
    texture-name call), then add(mouse x, offset +0x28, mouse z, rot +0x2c, mesh, texture, shape), the loader's own add,
    which appends and returns the new index; then the changed call, then modified = 7. Del on the last statue: free(record),
    count - 1, changed, modified. */
-#define S_OFFSET 0x28u
 typedef int (*statue_add_fn)(float x, float y_offset, float z, float rot, const char *mesh, const char *tex, const char *shape);
 typedef void (*statue_free_fn)(void *statue);
 typedef void (*statues_changed_fn)(void);

@@ -1652,6 +1652,9 @@ static int hotkey_lines(const char **out, int max)
         KEY("Statues:");
         KEY("Ctrl+click or Ctrl+drag: a group");
         KEY("Drag a group statue: move them all");
+        KEY("Drag the ring: turn the group");
+        KEY(", . : turn the group 1 deg");
+        KEY("Shift: 15 deg turns");
         KEY("g: snap to the picked gradient");
         KEY("d: copy the group to the mouse");
         KEY("Ctrl+Z: undo a group edit");

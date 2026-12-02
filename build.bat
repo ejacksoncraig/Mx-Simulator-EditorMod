@@ -27,3 +27,9 @@ cl /nologo /O2 /W4 /WX- /Zi /MT /LD /Fobuild\ /Fdbuild\ /Febuild\opengl32.dll ^
    /link /DEF:src\opengl32.def /PDB:build\opengl32.pdb bcrypt.lib kernel32.lib user32.lib || exit /b 1
 
 echo Built %~dp0build\opengl32.dll
+
+rem The setup and launcher (launcher\launcher.c), with the DLL just built inside it as a resource.
+rc /nologo /fo build\launcher.res launcher\launcher.rc || exit /b 1
+cl /nologo /O2 /W4 /MT /Fobuild\ /Fd"build\launcher.pdb" /Fe"build\MX Simulator Editor Setup.exe" launcher\launcher.c build\launcher.res ^
+   /link /SUBSYSTEM:WINDOWS ole32.lib shell32.lib advapi32.lib user32.lib uuid.lib || exit /b 1
+echo Built %~dp0build\MX Simulator Editor Setup.exe

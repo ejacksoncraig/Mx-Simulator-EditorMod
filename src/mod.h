@@ -36,6 +36,10 @@ int game_editor_mode(void);         /* 0..15, 9 = Gradient Placement */
 /* The game's own sliders, checked by their label first. Radius is in screen px: outer ft = Radius * viewFt / screenH;
    inner = Focus * outer. 0 / an error if this build's aren't known. */
 enum { GAME_SLIDER_RADIUS, GAME_SLIDER_FOCUS, GAME_SLIDER_GRANULARITY, GAME_SLIDER_ZOOM };
+/* The game's Billboards Height slider: 1 raises its max from 50 ft to BILLBOARD_HEIGHT_MAX_FT, 0 puts 50 back (when the
+   mod stops). Only after its struct checks out as the game's own. Game thread. */
+#define BILLBOARD_HEIGHT_MAX_FT 150.0
+void game_billboard_height_range(int raise);
 int game_slider_get(int which, double *value, double *step, double *min, double *max);
 const char *game_slider_set(int which, double value); /* clamped to the slider's range; NULL on success */
 /* Radius past its slider's 1..128 px, clamped to lo..hi instead: the caller keeps it to a size in feet the game's own

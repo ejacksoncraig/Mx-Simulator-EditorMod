@@ -30,3 +30,11 @@ Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip
 $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
 Write-Host "Built $zip"
 Write-Host "SHA-256: $hash  (publish this with the release so players can check the download)"
+
+# The one-file setup (launcher\launcher.c, the DLL inside): installs per user into its own editor folder, so the
+# game's folder and online play are never touched.
+$setup = Join-Path $dist "MX Simulator Editor Setup $version.exe"
+Copy-Item (Join-Path $PSScriptRoot "build\MX Simulator Editor Setup.exe") $setup -Force
+$setupHash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+Write-Host "Built $setup"
+Write-Host "SHA-256: $setupHash"

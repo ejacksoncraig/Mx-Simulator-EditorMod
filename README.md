@@ -8,7 +8,39 @@ editor's terrain live over a local pipe. Its version shows faintly at the top of
 **Offline only.** The mod is a plain
 pass-through unless the command line has `--editor` and mx.exe is a build it has an address table for. In every
 session it's loaded in, with or without `--editor`, the online tripwire (`src/tripwire.c`) refuses every network call
-and offers to close the game. So don't join online races with it installed: run `uninstall.ps1` first.
+and offers to close the game. The players' setup below keeps it out of the game's own folder, so online play is never
+affected.
+
+## For players: install
+
+Download **`MX Simulator Editor Setup <version>.exe`** from the release and double-click it. That's all: no zip, no
+admin prompt, and the game's own folder isn't changed.
+
+- Windows may say "Windows protected your PC", because the setup isn't code-signed. Click **More info**, then
+  **Run anyway**. The release lists the file's SHA-256 if you want to check your download.
+- It finds MX Simulator by itself (or asks you to pick its folder), then sets up its own folder,
+  `%LOCALAPPDATA%\MX Simulator Editor`, with a copy of `mx.exe` and the mod beside it, and adds an
+  **MX Simulator Editor** shortcut (the flag with a gold EDITOR banner) to the Start menu and desktop.
+- **Edit tracks:** use the MX Simulator Editor shortcut. It opens the track editor with the tools. That copy of the
+  game can't go online at all.
+- **Play online:** use your normal MX Simulator shortcut, or a join link on the server list. Those open the real game,
+  without the mod, exactly as before. Nothing needs uninstalling to switch.
+- **Update:** run the newer setup. It replaces the old version and keeps your settings. When MX Simulator itself
+  updates, the editor shortcut copies the new `mx.exe` the next time it starts.
+- **Uninstall:** Windows Settings, Apps, Installed apps, **MX Simulator Editor (MX Simulator Tools editor mod)**,
+  Uninstall. Your tracks and the game stay as they are.
+- **Used `install.bat` before?** That put the mod into the game's own folder, which blocks online play there. Run its
+  `uninstall.bat` once; the setup reminds you if it finds the old copy.
+- Another GL mod in the game folder (MXS Remastered shaders) is copied into the editor folder and chained, so it works
+  in the editor too. Its settings in the editor folder are the editor's own.
+- The editor tools need a game build the mod knows (`docs/builds.md`); statues and decals need the 2026-05-14
+  snapshot (1684).
+
+How it works: Windows loads `opengl32.dll` from the folder the exe runs from, so only the copy in the editor folder
+loads the mod. The game looks for its files in `%LOCALAPPDATA%\MX Simulator`, then in the folder named by `MX_HOME`,
+then beside `mx.exe` (1684 0x8a1a0); the shortcut starts the copy with `MX_HOME` set to the real game folder, so it
+finds the game's `.saf` packs there. Join links use the game's own `mxsimulator:` handler, registered to the real
+`mx.exe` by full path, which the setup never touches. The setup and launcher are one exe, `launcher/launcher.c`.
 
 ## Working alongside another opengl32.dll (shaders, GL mod loaders)
 
@@ -21,7 +53,8 @@ Both mods want to be `opengl32.dll`, so they chain:
 3. `uninstall.ps1` removes ours and renames `opengl32_mxs.dll` back.
 
 Online, the other mod should run on its own: the tripwire blocks the network whenever our DLL is loaded. Keep the two
-as separate DLLs rather than merging them.
+as separate DLLs rather than merging them. (The players' setup renames nothing in the game folder: it copies the other
+DLL into the editor folder as `opengl32_mxs.dll`.)
 
 ## Setup (once)
 
@@ -91,9 +124,16 @@ line for line, and the two give the same results.
 - Generated, don't review line by line: `src/exports_gen.h`, `src/opengl32.def`, `src/stubs_masm.asm` are one
   "jump to the real opengl32 function" stub per GL export, written by `tools/gen_exports.py` from `tools/exports.txt`
   (`--from-system` re-reads System32's opengl32.dll).
-- `build.bat` (MSVC), `install.ps1`, `uninstall.ps1` (for development).
-- `package.ps1`: builds and makes the players' zip, `dist\mxtools-editor-mod-<version>.zip` (the DLL and the two
-  .bat files), and prints its SHA-256 to publish with the release. Players extract it and double-click `install.bat`.
-- `package/install.bat`, `package/uninstall.bat`: for players. They use the DLL beside them, or `..\build\` from a clone. Install only
+- `build.bat` (MSVC: the DLL, then the setup with the DLL inside it), `install.ps1`, `uninstall.ps1` (for
+  development: they put the DLL in the game folder itself).
+- `launcher/launcher.c`: the players' setup and launcher, one exe (`build\MX Simulator Editor Setup.exe`). Installs per
+  user into `%LOCALAPPDATA%\MX Simulator Editor`, starts the editor copy with `MX_HOME` set, and uninstalls from
+  Windows' installed apps. `launcher/launcher.rc` embeds the DLL and `launcher/editor.ico`, which
+  `launcher/make_icon.py` draws from the game's flag icon.
+- `package.ps1`: builds, then puts in `dist\` the setup, `MX Simulator Editor Setup <version>.exe`, and the older zip,
+  `mxtools-editor-mod-<version>.zip` (the DLL and the two .bat files), printing each one's SHA-256 to publish with the
+  release.
+- `package/install.bat`, `package/uninstall.bat`: the older install, into the game folder itself (it blocks online play
+  there until `uninstall.bat`). They use the DLL beside them, or `..\build\` from a clone. Install only
   copies a DLL that is this mod, keeps another opengl32.dll as `opengl32_mxs.dll` (and puts it back if the copy
   fails); uninstall only deletes the DLL if it is this mod. Both refuse while the game is running.

@@ -1,0 +1,4 @@
+// The setup exe's icon (the shortcut uses it too): launcher\make_icon.py makes editor.ico from the game's flag.
+1 ICON "editor.ico"
+// The mod's DLL inside the setup exe (written out by launcher.c's write_mod). build.bat builds the DLL first.
+101 RCDATA "..\build\opengl32.dll"

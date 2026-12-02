@@ -65,6 +65,9 @@ typedef struct {
     /* double: the game's Radius, Focus and Granularity sliders' values (each at +8 in its 64-byte slider struct, whose
        label pointer at +0 the mod checks before using it). Found by the slider structs' labels in .data. */
     uint32_t rva_radius, rva_focus, rva_granularity;
+    /* double: the game's Billboards Height slider's value (same struct; label "Height", step 0.25, -50..50). The mod
+       raises its max (game_billboard_height_range); the game clamps billboard heights nowhere else (1684 0xe3c08). */
+    uint32_t rva_billboard_height;
     /* Decals (decal tools, Decals mode 15; .claude/skills/mx-editor-mod/game/decals.md). 0 = not ported: the decal tools
        stay off on that build. Each function's first 16 bytes are in decal_sig, checked before the first call. */
     uint32_t rva_decal_replace; /* void (terrain *, const rec *, int i): replace decal i and re-bake its old and new tiles */
