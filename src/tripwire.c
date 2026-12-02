@@ -60,6 +60,21 @@ static BOOL CALLBACK find_game_window(HWND w, LPARAM out)
     return FALSE;
 }
 
+/* This mx.exe is the setup's editor copy (launcher\launcher.c): its launcher sits beside it. Otherwise the mod was
+   put into the game's own folder by the older install.bat. */
+static int in_editor_copy(void)
+{
+    wchar_t path[MAX_PATH];
+    DWORD n = GetModuleFileNameW(NULL, path, MAX_PATH);
+    if (!n || n >= MAX_PATH)
+        return 0;
+    wchar_t *slash = wcsrchr(path, L'\\');
+    if (!slash || wcscpy_s(slash + 1, MAX_PATH - (slash + 1 - path), L"MX Simulator Editor.exe") != 0)
+        return 0;
+    DWORD a = GetFileAttributesW(path);
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
 /* A box over a fullscreen game window stays hidden behind it (seen 0.21.0), so the game is minimized while the
    box is up. ShowWindowAsync: the game's thread owns the window, and must never wait on us. */
 static DWORD WINAPI say_online_blocked(LPVOID unused)
@@ -69,16 +84,26 @@ static DWORD WINAPI say_online_blocked(LPVOID unused)
     EnumWindows(find_game_window, (LPARAM)&game);
     if (game)
         ShowWindowAsync(game, SW_MINIMIZE);
-    int answer = MessageBoxA(NULL,
-                "Online play is blocked while the MX Simulator Tools editor mod is installed (its opengl32.dll is in the "
-                "game folder). Nothing was sent to the server.\n\n"
-                "To play online, close the game and run uninstall.bat from the mod's folder. Run install.bat again "
-                "when you want the editor tools back.\n\n"
-                "Close the game now?\n"
-                "Yes: close MX Simulator (anything you haven't saved in the editor is lost).\n"
-                "No: go back to the game so you can save first.",
-                "MX Simulator Tools", MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_SYSTEMMODAL | MB_TOPMOST |
-                MB_SETFOREGROUND);
+    static const char ASK[] = "Close the editor now?\n"
+                              "Yes: close it (anything you haven't saved in the editor is lost).\n"
+                              "No: go back to the editor so you can save first.";
+    char text[1024];
+    if (in_editor_copy())
+        snprintf(text, sizeof text,
+                 "This is the MX Simulator Editor, which is offline only, so it can't join servers. Nothing was sent "
+                 "to the server.\n\n"
+                 "To play online, close the editor and start MX Simulator from its normal shortcut (not the MX "
+                 "Simulator Editor one).\n\n%s",
+                 ASK);
+    else
+        snprintf(text, sizeof text,
+                 "Online play is blocked while the MX Simulator Tools editor mod is installed (its opengl32.dll is in "
+                 "the game folder). Nothing was sent to the server.\n\n"
+                 "To play online, close the game and run uninstall.bat from the mod's folder. Or install the newer "
+                 "MX Simulator Editor setup, which keeps the mod out of the game folder.\n\n%s",
+                 ASK);
+    int answer = MessageBoxA(NULL, text, "MX Simulator Editor",
+                             MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_SYSTEMMODAL | MB_TOPMOST | MB_SETFOREGROUND);
     if (answer == IDYES) {
         mx_log("online tripwire: closing the game, as asked from the box");
         if (game)

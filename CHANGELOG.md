@@ -6,6 +6,11 @@ What each version of the MX Simulator Tools editor mod added or changed, newest 
 Versions before 0.36 were rebuilt from the notes in `.claude/skills/mx-editor-mod/ingame-tools.md` and from the text in
 each packaged DLL in `dist\` (0.26.0 onward), since git has only one commit. Nothing was found for 0.22, 0.24 or 0.26.
 
+## 1.0.1 (2026-12-01)
+- The box shown when the editor tries to join a server now fits the new setup: in the MX Simulator Editor copy it says
+  the editor is offline only and to start MX Simulator from its normal shortcut to play online (no uninstalling). The
+  old wording, about uninstall.bat, is kept only for an install.bat copy in the game folder.
+
 ## 1.0.0 (2026-12-01)
 - **The first public release, with a one-file setup:** `MX Simulator Editor Setup 1.0.0.exe` (`launcher/launcher.c`).
   It installs per user, with no admin prompt, into `%LOCALAPPDATA%\MX Simulator Editor`: a copy of `mx.exe` with the
