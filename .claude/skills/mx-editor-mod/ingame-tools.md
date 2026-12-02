@@ -395,7 +395,8 @@ Results:
   `%LOCALAPPDATA%\mxtools-mod`): the game's data folder, always writable, and the game only lists folders with a
   `terrain.hf` as tracks (0x1400e59f0), so it doesn't show up. `package.ps1` builds `dist\mxtools-editor-mod-<v>.zip`
   with the DLL, `install.bat` / `uninstall.bat` (ask for admin, keep MXS Shaders as `opengl32_mxs.dll`, put it back;
-  `goto` instead of `( )` blocks since the path has `(x86)`, CRLF) and a README for whoever gets it.
+  `goto` instead of `( )` blocks since the path has `(x86)`, CRLF) and a README for whoever gets it. (Retired after
+  1.0.1: the one-file setup, `launcher/launcher.c`, replaced the zip and the .bat files.)
 - **Any track, no `--track` needed (mod 0.19.0):** the open track's folder name is the `char *` at +0x28 of the window
   struct (`*(ptr*)0x14023d7e0`); the game's own saves build `"@" + it + "/edinfo"` (0x14005f243) and `"/terrain.hf"`
   (0x140018dce), "@" being `%LOCALAPPDATA%\MX Simulator`. The curve tool reads it about once a second and follows the

@@ -10,6 +10,9 @@ each packaged DLL in `dist\` (0.26.0 onward), since git has only one commit. Not
 - The box shown when the editor tries to join a server now fits the new setup: in the MX Simulator Editor copy it says
   the editor is offline only and to start MX Simulator from its normal shortcut to play online (no uninstalling). The
   old wording, about uninstall.bat, is kept only for an install.bat copy in the game folder.
+- The zip install (`package/install.bat`, `uninstall.bat`, `mxtools-editor-mod-<version>.zip`) is retired:
+  `package.ps1` now builds only the setup. `mxtools-editor-mod-1.0.1.zip` is the last zip, kept locally as a backup to
+  hand out by hand.
 
 ## 1.0.0 (2026-12-01)
 - **The first public release, with a one-file setup:** `MX Simulator Editor Setup 1.0.0.exe` (`launcher/launcher.c`).

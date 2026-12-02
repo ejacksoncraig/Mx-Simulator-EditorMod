@@ -130,10 +130,8 @@ line for line, and the two give the same results.
   user into `%LOCALAPPDATA%\MX Simulator Editor`, starts the editor copy with `MX_HOME` set, and uninstalls from
   Windows' installed apps. `launcher/launcher.rc` embeds the DLL and `launcher/editor.ico`, which
   `launcher/make_icon.py` draws from the game's flag icon.
-- `package.ps1`: builds, then puts in `dist\` the setup, `MX Simulator Editor Setup <version>.exe`, and the older zip,
-  `mxtools-editor-mod-<version>.zip` (the DLL and the two .bat files), printing each one's SHA-256 to publish with the
-  release.
-- `package/install.bat`, `package/uninstall.bat`: the older install, into the game folder itself (it blocks online play
-  there until `uninstall.bat`). They use the DLL beside them, or `..\build\` from a clone. Install only
-  copies a DLL that is this mod, keeps another opengl32.dll as `opengl32_mxs.dll` (and puts it back if the copy
-  fails); uninstall only deletes the DLL if it is this mod. Both refuse while the game is running.
+- `package.ps1`: builds, then puts the setup, `MX Simulator Editor Setup <version>.exe`, in `dist\` and prints its
+  SHA-256 to publish with the release.
+- The older zip install (`install.bat` / `uninstall.bat`, into the game folder itself) was retired after 1.0.1; the
+  setup replaced it. Git history before that has the scripts. The launcher and the tripwire still recognise a copy it
+  left in the game folder.
